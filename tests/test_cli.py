@@ -14,8 +14,6 @@ from minny.project import ProjectManager
     [
         ["--port", "COM4", "sync"],
         ["sync", "--port", "COM4"],
-        ["--mount=/Volumes/CIRCUITPY", "sync"],
-        ["sync", "-m/Volumes/CIRCUITPY"],
         ["-d", "target", "sync"],
         ["sync", "--dir=target"],
     ],
@@ -37,6 +35,13 @@ def test_sync_help_does_not_offer_target_selection_arguments(capsys):
     assert "--dir" not in help_text
     assert "--utc" not in help_text
     assert "--sync-rtc" not in help_text
+
+
+def test_main_help_does_not_offer_mount_target(capsys):
+    with pytest.raises(SystemExit):
+        parse_arguments(["--help"])
+
+    assert "--mount" not in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("command", ["cache", "sync"])

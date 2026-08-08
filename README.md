@@ -143,7 +143,9 @@ mip = [
 ]
 ```
 
-When you run `minny sync`, editable dependencies are represented in _lib_ by metadata and special marker files, which point to the location of the modules under their project directory.
+When you run `minny sync`, source files belonging to editable dependencies are not copied into _.minny/lib_. Minny records private source-to-target mappings in its package metadata and follows these mappings during deployment, reading the current files directly from the editable project.
+
+Minny's mappings are not understood by type checkers or language servers. To make an editable dependency available to these tools, add the dependency's source directory—often its _src_ directory—to the tool's import or search path in addition to _.minny/lib_. For example, a Basedpyright configuration could use `extraPaths = [".minny/lib", "../my-local-library/src"]`.
 
 Editable dependencies are particularly useful when:
 
@@ -151,7 +153,7 @@ Editable dependencies are particularly useful when:
 - Contributing to open-source libraries used by your project
 - Working with experimental or unreleased versions of dependencies
 
-The application can include a co-located package by declaring `-e .` in the appropriate dependency list. Like other editable dependencies, it is then represented in _lib_ by metadata pointing to its source files.
+The application can include a co-located package by declaring `-e .` in the appropriate dependency list. Like other editable dependencies, its source files are represented by Minny's private mappings rather than copied into _.minny/lib_.
 
 
 ### Runtime environment
@@ -190,7 +192,6 @@ If you prefer to manage your dependencies manually, you can use Minny's lower-le
 
 * `minny --port COM4 mip install logging`
 * `minny --port /dev/ttyACM0 pip install micropython-logging`
-* `minny --mount G:\lib pip install adafruit-circuitpython-ssd1306`
 * `minny --dir my_project/dependencies circup install multi_keypad`
 * `minny --port COM5 pip uninstall micropython-logging micropython-oled`
 * `minny --port COM5 mip list --outdated`

@@ -2112,12 +2112,11 @@ def ends_overlap(left, right) -> int:
 
 def create_target_manager(
     port: str | None = None,
-    mount: str | None = None,
     dir: str | None = None,
     minny_cache_dir: str | None = None,
     uses_local_time: bool = True,
 ) -> TargetManager:
-    if port is None and mount is None and dir is None:
+    if port is None and dir is None:
         candidates = _infer_possible_targets()
         if not candidates:
             raise UserError("Could not auto-detect target")
@@ -2125,10 +2124,8 @@ def create_target_manager(
             raise UserError(f"Found several possible targets: {candidates}")
         else:
             kind, param = candidates[0]
-            if kind == "port":
-                port = param
-            elif kind == "mount":
-                mount = param
+            assert kind == "port"
+            port = param
 
     if port:
         from minny import bare_metal_target, serial_connection
@@ -2149,24 +2146,13 @@ def create_target_manager(
         from minny.dir_target import DirTargetManager
 
         return DirTargetManager(dir, minny_cache_dir)
-    else:
-        assert mount is not None
-        # TODO look up port
-        raise NotImplementedError("mount not supported yet")
+    raise AssertionError("Expected a selected or auto-detected target")
 
 
 def _infer_possible_targets() -> list[tuple[str, str]]:
     from serial.tools.list_ports import comports
 
-    candidates = [("port", p.device) for p in comports() if (p.vid, p.pid) in KNOWN_VID_PIDS]
-
-    from .util import list_volumes
-
-    for vol in list_volumes():
-        if os.path.isfile(os.path.join(vol, "boot_out.txt")):
-            candidates.append(("mount", vol))
-
-    return candidates
+    return [("port", p.device) for p in comports() if (p.vid, p.pid) in KNOWN_VID_PIDS]
 
 
 def _replace_last_repl_value_variables(source: str) -> str:

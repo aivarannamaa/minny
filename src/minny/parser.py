@@ -4,7 +4,7 @@ from typing import Any
 
 from minny import __version__
 
-TARGET_SELECTION_OPTIONS = ("-p", "--port", "-m", "--mount", "-d", "--dir")
+TARGET_SELECTION_OPTIONS = ("-p", "--port", "-d", "--dir")
 TARGET_OPTIONS = TARGET_SELECTION_OPTIONS + ("--utc", "--sync-rtc")
 
 
@@ -32,7 +32,7 @@ def _find_target_option(raw_args: list[str]) -> str | None:
             if arg == option or arg.startswith(f"{option}="):
                 return option
 
-        for option in ("-p", "-m", "-d"):
+        for option in ("-p", "-d"):
             if not arg.startswith("--") and arg.startswith(option) and len(arg) > len(option):
                 return option
 
@@ -52,13 +52,6 @@ def _add_target_args(parser: argparse.ArgumentParser) -> None:
         "--port",
         help="Serial port of the target device",
         metavar="<port>",
-        default=argparse.SUPPRESS,
-    )
-    target_selection_group.add_argument(
-        "-m",
-        "--mount",
-        help="Mount point (volume, disk, drive) of the target device",
-        metavar="<path>",
         default=argparse.SUPPRESS,
     )
     target_selection_group.add_argument(
