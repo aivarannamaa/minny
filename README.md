@@ -96,34 +96,71 @@ The _.minny/lib_ directory can be recreated from the project configuration and l
 
 #### Type stubs
 
-Type stubs are another way to support your IDE or type checker. See the documentation for more information.
+Type stubs are _*.pyi_ files containing typing information for modules which lack embedded typing annotations, including modules built into MicroPython or CircuitPython firmware. Stub packages and custom typesheds for these environments are commonly published as pip-compatible distributions on [Python Package Index](https://pypi.org/); see [MicroPython Stubs](https://micropython-stubs.readthedocs.io/en/main/) and [CircuitPython Stubs](https://pypi.org/project/circuitpython-stubs/).
 
-Minny supports making type stubs and custom typesheds easily available for type-checkers and language servers. Here's an example _pyproject.toml_ that makes `minny sync` download and install a custom typeshed to the project's "typeshed" folder and [Pimoroni Pico MicroPython Stubs](https://pypi.org/project/pimoroni-pico-stubs/) to the "typings" folder, and configures Basedpyright to consult these folders:
+You can install these typing dependencies with Minny or into a conventional _.venv_. The appropriate type-checker configuration depends on which location you choose.
+
+##### Installing typing dependencies with Minny
+
+Add the typing distributions to Minny's pip dependencies. The following example installs a custom MicroPython typeshed and [Pimoroni Pico MicroPython Stubs](https://pypi.org/project/pimoroni-pico-stubs/) into _.minny/lib_:
 
 ```toml
-...
+[tool.minny.dependencies]
+pip = [
+    # other application dependencies ...
+    "micropython-typeshed~=0.1.*",
+    "pimoroni-pico-stubs==1.21.0",
+]
 
-[dependency-groups]
-typeshed = ["micropython-typeshed~=0.1.*"]
-typings = ["pimoroni-pico-stubs==1.21.0"]
-
-[tool.basedpyright]
-typeshedPath = "typeshed"
-stubPath = "typings" # this is actually the default value, so I could have omitted this line
-
-...
+[[tool.minny.deploy.packages]]
+exclude = [
+    "micropython-typeshed",
+    "pimoroni-pico-stubs",
+]
 ```
 
-> **Note:** Just like with the ".minny/lib" folder, you don't need to keep the "typeshed" and "typings" folders under version control—Minny has enough information to recreate them when required.
+The exclusions are important: typing dependencies are needed on the development machine, not on the device. If the project already has a package deployment rule, add the typing packages and any type-only transitive dependencies to that rule's `exclude` list.
 
-#### More about type stubs
-TODO: move this to documentation
+_.minny/lib_ contains the importable payloads of synced packages but is not a conventional Python environment or a complete `site-packages` directory. In particular, Minny omits pip's _.dist-info_ directories and records separate private package metadata. Nevertheless, checkers can use the Python modules, stub trees, and typeshed layout stored there. These are starting configurations for several checkers:
 
-These are _*.pyi_ files containing typing information for modules lacking embedded typing annotations (for example, modules in the MicroPython and CircuitPython standard libraries).
+```toml
+[tool.basedpyright]
+extraPaths = [".minny/lib"]
+stubPath = ".minny/lib"
+typeshedPath = ".minny/lib"
 
-Type stubs for MicroPython and CircuitPython are usually published at [Python Package Index](https://pypi.org/) as pip-compatible distribution packages. See https://micropython-stubs.readthedocs.io/en/main/ and https://pypi.org/project/circuitpython-stubs/
+[tool.pyrefly]
+site-package-path = [".minny/lib"]
+typeshed-path = ".minny/lib"
+skip-interpreter-query = true
+python-version = "3.11" # adjust for the language version supported by the target
 
-If your type-checker or language server picks up type stubs automatically from .venv, you may want to skip Minny's support and add stub packages to the "dev" dependency group and sync your .venv with `uv sync`.
+[tool.ty.environment]
+extra-paths = [".minny/lib"]
+typeshed = ".minny/lib"
+python-version = "3.11" # adjust for the language version supported by the target
+```
+
+Basedpyright distinguishes additional implementation paths, custom stub roots, and a replacement typeshed, so the same directory is supplied in all three roles. Pyrefly can treat the directory as a library root and, with `skip-interpreter-query`, avoid adding packages from an unrelated host Python installation. Ty accepts the directory as an additional import root and as a replacement typeshed; it may still discover a host Python environment for unresolved third-party imports.
+
+These settings describe the layouts produced by the example distributions. Stub distributions use several packaging layouts, and a checker may not interpret every package installed outside a real Python environment in the same way. If imports remain unresolved, install the typing dependencies into _.venv_ instead.
+
+##### Installing typing dependencies into _.venv_
+
+Alternatively, keep host-development dependencies outside Minny and install them with a conventional Python project manager. With uv, for example:
+
+```toml
+[dependency-groups]
+dev = [
+    # other development dependencies ...
+    "micropython-typeshed~=0.1.*",
+    "pimoroni-pico-stubs==1.21.0",
+]
+```
+
+After `uv sync`, checkers which discover the project's _.venv_ normally find ordinary stub packages automatically. Continue to add _.minny/lib_ through the checker's additional-library setting so it can inspect the actual MicroPython or CircuitPython dependencies: `extraPaths` for Basedpyright, `site-package-path` for Pyrefly, or `extra-paths` for ty.
+
+A replacement typeshed still requires explicit configuration. When _micropython-typeshed_ is installed into _.venv_, point the checker's `typeshedPath`, `typeshed-path`, or `typeshed` setting at the environment's _site-packages_ directory, because that directory contains the installed `stdlib` and `stubs` folders. A typical path is _.venv/lib/python3.13/site-packages_ on Unix or _.venv/Lib/site-packages_ on Windows. This path depends on the operating system and Python version, so it may be unsuitable for a shared cross-platform configuration.
 
 
 #### Editable dependencies
