@@ -174,7 +174,18 @@ class TargetManager(ABC):
         if not self.is_file(path):
             return None
 
-        return self.read_file(path).decode(ENCODING).strip()
+        try:
+            cookie = self.read_file(path).decode(ENCODING)
+            parsed_cookie = uuid.UUID(cookie)
+        except (UnicodeDecodeError, ValueError):
+            logger.warning("Ignoring invalid Minny tracking cookie")
+            return None
+
+        if str(parsed_cookie) != cookie:
+            logger.warning("Ignoring invalid Minny tracking cookie")
+            return None
+
+        return cookie
 
     def create_new_tracking_cookie(self) -> str:
         new_cookie = str(uuid.uuid4())

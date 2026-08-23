@@ -1,4 +1,5 @@
 import json
+import uuid
 import zlib
 
 from minny.dir_target import DirTargetManager
@@ -44,6 +45,28 @@ def test_reading_missing_tracking_info_does_not_create_cookie(tmp_path):
     assert tmgr.tracker.get_tracked_file_info(str(target_dir / "missing.py")) is None
     assert tmgr.get_existing_tracking_cookie() is None
     assert not (cache_dir / "devices").exists()
+
+
+def test_invalid_tracking_cookie_cannot_escape_cache(tmp_path):
+    cache_dir = tmp_path / "cache"
+    target_dir = tmp_path / "target"
+    cache_dir.mkdir()
+    target_dir.mkdir()
+    minny_dir = target_dir / ".minny"
+    minny_dir.mkdir()
+    cookie_path = minny_dir / "cookie"
+    cookie_path.write_text("../../outside", encoding="utf-8")
+    outside_path = tmp_path / "outside.json"
+    outside_content = '{"valuable": true}'
+    outside_path.write_text(outside_content, encoding="utf-8")
+
+    tmgr = DirTargetManager(str(target_dir), str(cache_dir))
+    tmgr.tracker.record_file(str(target_dir / "written.py"), zlib.crc32(b"written"))
+
+    new_cookie = cookie_path.read_text(encoding="utf-8")
+    assert str(uuid.UUID(new_cookie)) == new_cookie
+    assert outside_path.read_text(encoding="utf-8") == outside_content
+    assert (cache_dir / "devices" / f"{new_cookie}.json").is_file()
 
 
 def test_record_file_records_source_info(tmp_path):
