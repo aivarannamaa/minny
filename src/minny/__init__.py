@@ -10,7 +10,7 @@ from minny.util import find_enclosing_project
 
 logger = logging.getLogger("minny")
 
-__version__ = "0.1.0a2"
+__version__ = "0.0.1a2"
 
 
 def error(msg):

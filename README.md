@@ -241,8 +241,6 @@ Minny powers MicroPython and CircuitPython support in Thonny since version 5.0, 
 
 ## Project Status
 
-**Current Version**: 0.1.0a1 (Alpha)
-
 **Status**: Core functionality implemented, active development
 
 ## Contributing
