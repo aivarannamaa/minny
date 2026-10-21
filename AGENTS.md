@@ -11,6 +11,7 @@
 - Don't bother with niceties or try to be agreeable. I can handle critique if my idea seems weak.
 - Don't be afraid to hesitate.
 - DON'T START CODING (EVEN ADDING TESTS) WHEN I JUST ASK YOUR OPINION!
+- After editing code, ask yourself "Did I decide something that was not decided in the prompts or ADR-s, that the prompter should know?”. If there is something, then let me know!
 
 ## Specifics
 
