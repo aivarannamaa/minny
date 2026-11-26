@@ -56,9 +56,10 @@ class DirTargetManager(TargetManager):
         self,
         source_path: str,
         target_fp: BinaryIO,
-        callback: Callable[[int, int], None],
-        interrupt_event: threading.Event,
+        progress_callback: Callable[[int, int], None],
+        cancel_event: threading.Event | None = None,
     ) -> int:
+        self._check_cancel(cancel_event)
         block_size = self._get_file_operation_block_size() * 4
         file_size = os.path.getsize(source_path)
 
@@ -66,21 +67,28 @@ class DirTargetManager(TargetManager):
 
         with open(source_path, "rb") as fp:
             while True:
-                if interrupt_event.is_set():
-                    raise InterruptedError()
+                self._check_cancel(cancel_event)
                 block = fp.read(block_size)
                 if not block:
                     break
                 target_fp.write(block)
                 read_bytes += len(block)
-                callback(read_bytes, file_size)
+                progress_callback(read_bytes, file_size)
 
         return read_bytes
 
     def _raw_write_file_ex(
-        self, path: str, source_fp: BinaryIO, file_size: int, callback: Callable[[int, int], None]
+        self,
+        path: str,
+        source_fp: BinaryIO,
+        file_size: int,
+        progress_callback: Callable[[int, int], None],
+        *,
+        cancel_event: threading.Event | None = None,
     ) -> int:
-        return self._write_local_file_ex(path, source_fp, file_size, callback)
+        return self._write_local_file_ex(
+            path, source_fp, file_size, progress_callback, cancel_event=cancel_event
+        )
 
     def _raw_remove_file_if_exists(self, path: str) -> bool:
         if os.path.exists(path):

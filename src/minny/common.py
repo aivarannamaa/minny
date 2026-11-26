@@ -25,6 +25,10 @@ class CommunicationError(RuntimeError):
     pass
 
 
+class TransferCancelled(Exception):
+    """A transfer stopped after the caller requested cancellation."""
+
+
 class ProtocolError(RuntimeError):
     pass
 

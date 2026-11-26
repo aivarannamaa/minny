@@ -3,8 +3,11 @@ import logging
 import shutil
 import sys
 import tempfile
+import threading
+from collections.abc import Callable
 from io import StringIO
 from pathlib import Path
+from typing import BinaryIO
 
 import pytest
 from tutils import create_dir_snapshot, prepare_tests_cache_dir
@@ -26,9 +29,19 @@ class RecordingDirTargetManager(DirTargetManager):
         self.written_paths: list[str] = []
         super().__init__(base_path, minny_cache_dir)
 
-    def _raw_write_file_ex(self, path, source_fp, file_size, callback):
+    def _raw_write_file_ex(
+        self,
+        path: str,
+        source_fp: BinaryIO,
+        file_size: int,
+        progress_callback: Callable[[int, int], None],
+        *,
+        cancel_event: threading.Event | None = None,
+    ) -> int:
         self.written_paths.append(path)
-        return super()._raw_write_file_ex(path, source_fp, file_size, callback)
+        return super()._raw_write_file_ex(
+            path, source_fp, file_size, progress_callback, cancel_event=cancel_event
+        )
 
 
 class RunningDirTargetManager(DirTargetManager):

@@ -5,6 +5,7 @@ import sys
 import traceback
 
 from minny.common import ManagementError, UserError, get_default_minny_cache_dir
+from minny.common import TransferCancelled as TransferCancelled
 from minny.target import TargetManager, create_target_manager
 from minny.util import find_enclosing_project
 

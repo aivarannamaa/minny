@@ -112,6 +112,8 @@ class Tracker:
         source_abs_path: str | None = None,
         source_mtime: float | None = None,
         module_format: str | None = None,
+        *,
+        previous_parent_snapshot: DirectoryInfo | None = None,
     ) -> None:
         self._ensure_tracking_info_loaded()
         new_file_info = _TrackedFileInfo(crc32=crc32)
@@ -126,6 +128,9 @@ class Tracker:
         if new_file_info == self._tracked_files.get(target_path):
             return
 
+        if previous_parent_snapshot is not None:
+            parent, _ = self._tmgr.split_dir_and_basename(target_path)
+            self._tracked_folders.setdefault(parent, previous_parent_snapshot)
         self._tracked_files[target_path] = new_file_info
         self._record_in_tracked_parent_directory(target_path, "file")
         self._save_tracking_info()
@@ -134,6 +139,20 @@ class Tracker:
         self._ensure_tracking_info_loaded()
         if self._tracked_files.pop(target_path, None) is not None:
             self._save_tracking_info()
+
+    def invalidate_file_before_write(self, target_path: str) -> DirectoryInfo | None:
+        """Return any removed directory snapshot for restoration after a successful write."""
+        self._ensure_tracking_info_loaded()
+        changed = self._tracked_files.pop(target_path, None) is not None
+        parent, basename = self._tmgr.split_dir_and_basename(target_path)
+        previous_parent_snapshot = None
+        if parent in self._tracked_folders and basename not in self._tracked_folders[parent]:
+            # An interrupted write can create a file without reaching record_file().
+            previous_parent_snapshot = self._tracked_folders.pop(parent)
+            changed = True
+        if changed:
+            self._save_tracking_info()
+        return previous_parent_snapshot
 
     def record_directory(self, target_path: str, info: DirectoryInfo) -> None:
         self._ensure_tracking_info_loaded()

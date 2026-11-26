@@ -305,23 +305,29 @@ class BareMetalTargetManager(ProperTargetManager):
         self,
         source_path: str,
         target_fp: BinaryIO,
-        callback: Callable[[int, int], None],
-        interrupt_event: threading.Event,
+        progress_callback: Callable[[int, int], None],
+        cancel_event: threading.Event | None = None,
     ) -> int:
+        self._check_cancel(cancel_event)
         start_time = time.time()
 
+        # A WebREPL file exchange must finish once started.
         if self._connected_over_webrepl():
-            size = self._read_file_via_webrepl_file_protocol(source_path, target_fp, callback)
+            size = self._read_file_via_webrepl_file_protocol(
+                source_path, target_fp, progress_callback
+            )
         else:
             # TODO: Is it better to read from mount when possible? Is the mount up to date when the file
             # is written via serial? Does the MP API give up to date bytes when the file is written via mount?
-            size = self._read_file_via_repl(source_path, target_fp, callback, interrupt_event)
+            size = self._read_file_via_repl(
+                source_path, target_fp, progress_callback, cancel_event=cancel_event
+            )
 
         logger.info("Read %s in %.1f seconds", source_path, time.time() - start_time)
         return size
 
     def _read_file_via_webrepl_file_protocol(
-        self, source_path: str, target_fp: BinaryIO, callback: Callable[[int, int], None]
+        self, source_path: str, target_fp: BinaryIO, progress_callback: Callable[[int, int], None]
     ) -> int:
         """
         Adapted from https://github.com/micropython/webrepl/blob/master/webrepl_cli.py
@@ -340,7 +346,7 @@ class BareMetalTargetManager(ProperTargetManager):
             assert self._read_websocket_response() == 0
 
             bytes_read = 0
-            callback(bytes_read, file_size)
+            progress_callback(bytes_read, file_size)
             while True:
                 # report ready
                 self._write(b"\0")
@@ -355,7 +361,7 @@ class BareMetalTargetManager(ProperTargetManager):
                     bytes_read += len(buf)
                     target_fp.write(buf)
                     block_size -= len(buf)
-                    callback(bytes_read, file_size)
+                    progress_callback(bytes_read, file_size)
 
             assert self._read_websocket_response() == 0
         finally:
@@ -364,22 +370,35 @@ class BareMetalTargetManager(ProperTargetManager):
         return bytes_read
 
     def _raw_write_file_ex(
-        self, path: str, source_fp: BinaryIO, file_size: int, callback: Callable[[int, int], None]
+        self,
+        path: str,
+        source_fp: BinaryIO,
+        file_size: int,
+        progress_callback: Callable[[int, int], None],
+        *,
+        cancel_event: threading.Event | None = None,
     ) -> int:
+        self._check_cancel(cancel_event)
         start_time = time.time()
 
         if self._connected_over_webrepl():
             result = self._write_file_via_webrepl_file_protocol(
-                path, source_fp, file_size, callback
+                path, source_fp, file_size, progress_callback
             )
         elif self._read_only_filesystem:
-            result = self._write_file_via_mount(path, source_fp, file_size, callback)
+            result = self._write_file_via_mount(
+                path, source_fp, file_size, progress_callback, cancel_event=cancel_event
+            )
         else:
             try:
-                result = self._write_file_via_repl(path, source_fp, file_size, callback)
+                result = self._write_file_via_repl(
+                    path, source_fp, file_size, progress_callback, cancel_event=cancel_event
+                )
             except ReadOnlyFilesystemError:
                 self._read_only_filesystem = True
-                result = self._write_file_via_mount(path, source_fp, file_size, callback)
+                result = self._write_file_via_mount(
+                    path, source_fp, file_size, progress_callback, cancel_event=cancel_event
+                )
 
         logger.info("Wrote %s in %.1f seconds", path, time.time() - start_time)
         return result
@@ -389,10 +408,14 @@ class BareMetalTargetManager(ProperTargetManager):
         path: str,
         source: BinaryIO,
         file_size: int,
-        callback: Callable[[int, int], None],
+        progress_callback: Callable[[int, int], None],
+        *,
+        cancel_event: threading.Event | None = None,
     ) -> int:
         mounted_target_path = self._internal_path_to_mounted_path(path)
-        result = self._write_local_file_ex(mounted_target_path, source, file_size, callback)
+        result = self._write_local_file_ex(
+            mounted_target_path, source, file_size, progress_callback, cancel_event=cancel_event
+        )
         try_sync_local_filesystem()
         return result
 
@@ -401,7 +424,7 @@ class BareMetalTargetManager(ProperTargetManager):
         target_path: str,
         source: BinaryIO,
         file_size: int,
-        callback: Callable[[int, int], None],
+        progress_callback: Callable[[int, int], None],
     ) -> int:
         """
         Adapted from https://github.com/micropython/webrepl/blob/master/webrepl_cli.py
@@ -419,14 +442,14 @@ class BareMetalTargetManager(ProperTargetManager):
             self._write(rec[10:])
             assert self._read_websocket_response() == 0
 
-            callback(bytes_sent, file_size)
+            progress_callback(bytes_sent, file_size)
             while True:
                 block = source.read(1024)
                 if not block:
                     break
                 self._write(block)
                 bytes_sent += len(block)
-                callback(bytes_sent, file_size)
+                progress_callback(bytes_sent, file_size)
 
             assert self._read_websocket_response() == 0
         finally:

@@ -14,11 +14,12 @@ import uuid
 import zlib
 from abc import ABC, abstractmethod
 from collections.abc import Callable
+from contextlib import contextmanager
 from logging import getLogger
 from textwrap import dedent
 from typing import Any, BinaryIO, Literal, cast
 
-from minny.common import ManagementError, ProtocolError, UserError
+from minny.common import ManagementError, ProtocolError, TransferCancelled, UserError
 from minny.connection import MicroPythonConnection
 from minny.io_handling import IOHandler
 from minny.timing import report_time
@@ -313,12 +314,12 @@ class TargetManager(ABC):
     def read_file(self, path: str) -> bytes:
         """Path must be device's absolute path (ie. start with /)"""
 
-        def dummy_callback(num_bytes_read, file_size):
+        def progress_callback(num_bytes_read: int, file_size: int) -> None:
             pass
 
         buf = io.BytesIO()
 
-        self.read_file_ex(path, buf, dummy_callback, threading.Event())
+        self.read_file_ex(path, buf, progress_callback)
 
         return buf.getvalue()
 
@@ -327,25 +328,42 @@ class TargetManager(ABC):
         self,
         source_path: str,
         target_fp: BinaryIO,
-        callback: Callable[[int, int], None],
-        interrupt_event: threading.Event,
-    ) -> int: ...
+        progress_callback: Callable[[int, int], None],
+        cancel_event: threading.Event | None = None,
+    ) -> int:
+        """Read into target_fp, raising TransferCancelled if the cancellation event is set."""
+        ...
+
+    @staticmethod
+    def _check_cancel(cancel_event: threading.Event | None) -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise TransferCancelled("Transfer cancelled")
 
     def write_file(self, path: str, content: bytes) -> int:
-        def callback(bytes_written, total_size):
+        def progress_callback(bytes_written: int, total_size: int) -> None:
             pass
 
-        return self.write_file_ex(path, io.BytesIO(content), len(content), callback)
+        return self.write_file_ex(path, io.BytesIO(content), len(content), progress_callback)
 
     def _raw_write_file(self, path: str, content: bytes) -> int:
-        def callback(bytes_written, total_size):
+        def progress_callback(bytes_written: int, total_size: int) -> None:
             pass
 
-        return self._raw_write_file_ex(path, io.BytesIO(content), len(content), callback)
+        return self._raw_write_file_ex(path, io.BytesIO(content), len(content), progress_callback)
 
     def write_file_ex(
-        self, path: str, source_fp: BinaryIO, file_size: int, callback: Callable[[int, int], None]
+        self,
+        path: str,
+        source_fp: BinaryIO,
+        file_size: int,
+        progress_callback: Callable[[int, int], None],
+        *,
+        cancel_event: threading.Event | None = None,
     ) -> int:
+        """Write from source_fp. Cancellation can leave a partially written file."""
+        self._check_cancel(cancel_event)
+        previous_parent_snapshot = self._tracker.invalidate_file_before_write(path)
+
         crc32 = 0
 
         class CrcTrackingReader:
@@ -357,14 +375,24 @@ class TargetManager(ABC):
                 return block
 
         result = self._raw_write_file_ex(
-            path, cast(BinaryIO, CrcTrackingReader()), file_size, callback
+            path,
+            cast(BinaryIO, CrcTrackingReader()),
+            file_size,
+            progress_callback,
+            cancel_event=cancel_event,
         )
-        self._tracker.record_file(path, crc32)
+        self._tracker.record_file(path, crc32, previous_parent_snapshot=previous_parent_snapshot)
         return result
 
     @abstractmethod
     def _raw_write_file_ex(
-        self, path: str, source_fp: BinaryIO, file_size: int, callback: Callable[[int, int], None]
+        self,
+        path: str,
+        source_fp: BinaryIO,
+        file_size: int,
+        progress_callback: Callable[[int, int], None],
+        *,
+        cancel_event: threading.Event | None = None,
     ) -> int: ...
 
     def _write_local_file_ex(
@@ -372,13 +400,17 @@ class TargetManager(ABC):
         local_path: str,
         source: BinaryIO,
         file_size: int,
-        callback: Callable[[int, int], None],
+        progress_callback: Callable[[int, int], None],
+        *,
+        cancel_event: threading.Event | None = None,
     ) -> int:
+        self._check_cancel(cancel_event)
         with open(local_path, "wb") as f:
             bytes_written = 0
             block_size = 4 * 1024
             while True:
-                callback(bytes_written, file_size)
+                progress_callback(bytes_written, file_size)
+                self._check_cancel(cancel_event)
                 block = source.read(block_size)
                 if block:
                     bytes_written += f.write(block)
@@ -1706,59 +1738,93 @@ class ProperTargetManager(TargetManager, ABC):
         self,
         source_path: str,
         target_fp: BinaryIO,
-        callback: Callable[[int, int], None],
-        interrupt_event: threading.Event,
+        progress_callback: Callable[[int, int], None],
+        cancel_event: threading.Event | None = None,
     ) -> int:
-        return self._read_file_via_repl(source_path, target_fp, callback, interrupt_event)
+        return self._read_file_via_repl(
+            source_path, target_fp, progress_callback, cancel_event=cancel_event
+        )
+
+    @contextmanager
+    def _close_repl_file(self, *temporary_names: str):
+        """Close an open device file while the REPL can still accept scripts."""
+        at_prompt = True
+
+        def exchange(operation, *args, **kwargs):
+            nonlocal at_prompt
+            at_prompt = False
+            try:
+                result = operation(*args, **kwargs)
+            except ManagementError:
+                # Minny reports a management error after receiving a complete response.
+                at_prompt = True
+                raise
+            at_prompt = True
+            return result
+
+        cleanup = "try:\n    __thonny_fp.close()\nfinally:\n    del __thonny_fp\n"
+        for name in temporary_names:
+            # MicroPython can raise KeyError when deleting a missing global.
+            cleanup += (
+                f"    try:\n        del {name}\n    except (NameError, KeyError):\n        pass\n"
+            )
+
+        try:
+            yield exchange
+        except BaseException:
+            if at_prompt:
+                try:
+                    self._execute_without_output(cleanup)
+                except Exception:
+                    logger.warning(
+                        "Could not close the device file after a failed transfer", exc_info=True
+                    )
+            raise
+        else:
+            self._execute_without_output(cleanup)
 
     def _read_file_via_repl(
         self,
         source_path: str,
         target_fp: BinaryIO,
-        callback: Callable[[int, int], None],
-        interrupt_event: threading.Event,
+        progress_callback: Callable[[int, int], None],
+        *,
+        cancel_event: threading.Event | None = None,
     ) -> int:
+        self._check_cancel(cancel_event)
         hex_mode = self._should_hexlify(source_path)
+        block_size = self._get_file_operation_block_size()
+        file_size = self._get_file_size(source_path)
+        self._check_cancel(cancel_event)
 
         self._execute_without_output(
             "__thonny_fp = __minny_helper.builtins.open(%r, 'rb')" % source_path
         )
-        if hex_mode:
-            self._execute_without_output("from binascii import hexlify as __temp_hexlify")
-
-        block_size = self._get_file_operation_block_size()
-        file_size = self._get_file_size(source_path)
-        num_bytes_read = 0
-        while True:
-            if interrupt_event.is_set():
-                raise KeyboardInterrupt()
-            callback(num_bytes_read, file_size)
+        with self._close_repl_file("__temp_hexlify") as exchange:
             if hex_mode:
-                block = binascii.unhexlify(
-                    self._evaluate("__temp_hexlify(__thonny_fp.read(%s))" % block_size)
+                exchange(
+                    self._execute_without_output, "from binascii import hexlify as __temp_hexlify"
                 )
-            else:
-                block = self._evaluate("__thonny_fp.read(%s)" % block_size)
 
-            if block:
-                target_fp.write(block)
-                num_bytes_read += len(block)
+            num_bytes_read = 0
+            while True:
+                progress_callback(num_bytes_read, file_size)
+                self._check_cancel(cancel_event)
+                if hex_mode:
+                    block = binascii.unhexlify(
+                        exchange(
+                            self._evaluate, "__temp_hexlify(__thonny_fp.read(%s))" % block_size
+                        )
+                    )
+                else:
+                    block = exchange(self._evaluate, "__thonny_fp.read(%s)" % block_size)
 
-            if len(block) < block_size:
-                break
+                if block:
+                    target_fp.write(block)
+                    num_bytes_read += len(block)
 
-        self._execute_without_output(
-            dedent(
-                """
-            __thonny_fp.close()
-            del __thonny_fp
-            try:
-                del __temp_hexlify
-            except:
-                pass
-            """
-            )
-        )
+                if len(block) < block_size:
+                    break
 
         return num_bytes_read
 
@@ -1771,10 +1837,18 @@ class ProperTargetManager(TargetManager, ABC):
             return 1024
 
     def _raw_write_file_ex(
-        self, path: str, source_fp: BinaryIO, file_size: int, callback: Callable[[int, int], None]
+        self,
+        path: str,
+        source_fp: BinaryIO,
+        file_size: int,
+        progress_callback: Callable[[int, int], None],
+        *,
+        cancel_event: threading.Event | None = None,
     ) -> int:
         start_time = time.time()
-        result = self._write_file_via_repl(path, source_fp, file_size, callback)
+        result = self._write_file_via_repl(
+            path, source_fp, file_size, progress_callback, cancel_event=cancel_event
+        )
         logger.info("Wrote %s in %.1f seconds", path, time.time() - start_time)
         return result
 
@@ -1783,8 +1857,11 @@ class ProperTargetManager(TargetManager, ABC):
         target_path: str,
         source_fp: BinaryIO,
         file_size: int,
-        callback: Callable[[int, int], None],
+        progress_callback: Callable[[int, int], None],
+        *,
+        cancel_event: threading.Event | None = None,
     ) -> int:
+        self._check_cancel(cancel_event)
         out, err = self._execute(
             dedent(
                 """
@@ -1803,99 +1880,90 @@ class ProperTargetManager(TargetManager, ABC):
                 "Could not open file %s for writing, output:\n%s" % (target_path, out + err)
             )
 
-        # Define function to allow shorter write commands
-        hex_mode = self._should_hexlify(target_path)
-        if hex_mode:
-            self._execute_without_output(
-                dedent(
-                    """
-                from binascii import unhexlify as __thonny_unhex
-                def __W(x):
-                    global __thonny_written
-                    __thonny_written += __thonny_fp.write(__thonny_unhex(x))
-                    __thonny_fp.flush()
-                    if __minny_helper.builtins.hasattr(__minny_helper.os, "sync"):
-                        __minny_helper.os.sync()
-            """
-                )
-            )
-        elif self._using_simplified_micropython():
-            # doesn't have neither BytesIO.flush, nor os.sync
-            self._execute_without_output(
-                dedent(
-                    """
-                def __W(x):
-                    global __thonny_written
-                    __thonny_written += __thonny_fp.write(x)
-            """
-                )
-            )
-        else:
-            self._execute_without_output(
-                dedent(
-                    """
-                def __W(x):
-                    global __thonny_written
-                    __thonny_written += __thonny_fp.write(x)
-                    __thonny_fp.flush()
-                    if __minny_helper.builtins.hasattr(__minny_helper.os, "sync"):
-                        __minny_helper.os.sync()
-            """
-                )
-            )
-
-        bytes_sent = 0
-        block_size = self._get_file_operation_block_size()
-
-        while True:
-            callback(bytes_sent, file_size)
-            block = source_fp.read(block_size)
-
-            if block:
-                if hex_mode:
-                    script = "__W(%r)" % binascii.hexlify(block)
-                else:
-                    script = "__W(%r)" % block
-                out, err = self._execute(script, capture_output=True)
-                if out or err:
-                    self._show_error(
-                        "\nCould not write next block after having written %d bytes to %s"
-                        % (bytes_sent, target_path)
-                    )
-                    if bytes_sent > 0:
-                        self._show_error(
-                            "Make sure your device's filesystem has enough free space. "
-                            + "(When overwriting a file, the old content may occupy space "
-                            "until the end of the operation.)\n"
-                        )
-                    raise OSError("Could not complete file writing", script, out, err)
-                bytes_sent += len(block)
-
-            if len(block) < block_size:
-                break
-
-        bytes_received = self._evaluate("__thonny_written")
-
-        if bytes_received != bytes_sent:
-            raise OSError("Expected %d written bytes but wrote %d" % (bytes_sent, bytes_received))
-
-        # clean up
-        self._execute_without_output(
-            dedent(
+        with self._close_repl_file(
+            "__W", "__thonny_written", "__thonny_path", "__thonny_result", "__thonny_unhex"
+        ) as exchange:
+            # Define function to allow shorter write commands
+            hex_mode = self._should_hexlify(target_path)
+            if hex_mode:
+                exchange(
+                    self._execute_without_output,
+                    dedent(
+                        """
+                    from binascii import unhexlify as __thonny_unhex
+                    def __W(x):
+                        global __thonny_written
+                        __thonny_written += __thonny_fp.write(__thonny_unhex(x))
+                        __thonny_fp.flush()
+                        if __minny_helper.builtins.hasattr(__minny_helper.os, "sync"):
+                            __minny_helper.os.sync()
                 """
-                try:
-                    del __W
-                    del __thonny_written
-                    del __thonny_path
-                    __thonny_fp.close()
-                    del __thonny_fp
-                    del __thonny_result
-                    del __thonny_unhex
-                except:
-                    pass
-            """
-            )
-        )
+                    ),
+                )
+            elif self._using_simplified_micropython():
+                # doesn't have neither BytesIO.flush, nor os.sync
+                exchange(
+                    self._execute_without_output,
+                    dedent(
+                        """
+                    def __W(x):
+                        global __thonny_written
+                        __thonny_written += __thonny_fp.write(x)
+                """
+                    ),
+                )
+            else:
+                exchange(
+                    self._execute_without_output,
+                    dedent(
+                        """
+                    def __W(x):
+                        global __thonny_written
+                        __thonny_written += __thonny_fp.write(x)
+                        __thonny_fp.flush()
+                        if __minny_helper.builtins.hasattr(__minny_helper.os, "sync"):
+                            __minny_helper.os.sync()
+                """
+                    ),
+                )
+
+            bytes_sent = 0
+            block_size = self._get_file_operation_block_size()
+
+            while True:
+                progress_callback(bytes_sent, file_size)
+                self._check_cancel(cancel_event)
+                block = source_fp.read(block_size)
+
+                if block:
+                    if hex_mode:
+                        script = "__W(%r)" % binascii.hexlify(block)
+                    else:
+                        script = "__W(%r)" % block
+                    out, err = exchange(self._execute, script, capture_output=True)
+                    if out or err:
+                        self._show_error(
+                            "\nCould not write next block after having written %d bytes to %s"
+                            % (bytes_sent, target_path)
+                        )
+                        if bytes_sent > 0:
+                            self._show_error(
+                                "Make sure your device's filesystem has enough free space. "
+                                + "(When overwriting a file, the old content may occupy space "
+                                "until the end of the operation.)\n"
+                            )
+                        raise OSError("Could not complete file writing", script, out, err)
+                    bytes_sent += len(block)
+
+                if len(block) < block_size:
+                    break
+
+            bytes_received = exchange(self._evaluate, "__thonny_written")
+
+            if bytes_received != bytes_sent:
+                raise OSError(
+                    "Expected %d written bytes but wrote %d" % (bytes_sent, bytes_received)
+                )
 
         return bytes_sent
 

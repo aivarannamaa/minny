@@ -213,6 +213,18 @@ def test_target_manager_can_fetch_virtual_board_id(tmp_path):
             target.get_connection().close()
 
 
+def test_target_manager_can_close_repl_transfers_with_missing_temporary_globals(tmp_path):
+    with device(tmp_path) as (_, port, _):
+        target = create_target_manager(port=port, minny_cache_dir=str(tmp_path / "cache"))
+        assert isinstance(target, ProperTargetManager)
+        try:
+            contents = b"hello\n"
+            target.write_file("/hello.txt", contents)
+            assert target.read_file("/hello.txt") == contents
+        finally:
+            target.get_connection().close()
+
+
 def test_friendly_repl_results_return_to_start_of_line(tmp_path):
     with device(tmp_path) as (_, port, _), serial.Serial(port, timeout=5) as connection:
         connection.write(b"\x02")
