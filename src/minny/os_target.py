@@ -7,6 +7,7 @@ from abc import ABC, abstractmethod
 from logging import Logger, getLogger
 
 from minny.connection import MicroPythonConnection
+from minny.dir_target import delete_local_paths
 from minny.ssh import Session
 from minny.ssh_connection import SshProcessConnection
 from minny.target import (
@@ -14,6 +15,7 @@ from minny.target import (
     PASTE_SUBMIT_MODE,
     RAW_SUBMIT_MODE,
     WAIT_OR_CRASH_TIMEOUT,
+    DirectoryInfo,
     ProperTargetManager,
 )
 
@@ -156,6 +158,17 @@ class LocalOsTargetManager(OsTargetManager):
 
         return SubprocessConnection(interpreter, ["-i"] + launch_args)
 
+    def is_symlink(self, path: str) -> bool:
+        return os.path.islink(path if os.path.isabs(path) else os.path.join(self.get_cwd(), path))
+
+    def _raw_delete_recursively(self, paths: list[str]) -> None:
+        delete_local_paths(
+            [
+                path if os.path.isabs(path) else os.path.join(self.get_cwd(), path)
+                for path in sorted(paths, key=len, reverse=True)
+            ]
+        )
+
 
 class SshOsTargetManager(OsTargetManager):
     """Run Unix MicroPython in a caller-owned SSH session."""
@@ -203,3 +216,35 @@ class SshOsTargetManager(OsTargetManager):
 
     def get_dir_sep(self) -> str:
         return "/"
+
+    def is_symlink(self, path: str) -> bool:
+        try:
+            return (
+                self._session.files.stat(self._absolute_path(path), follow_symlinks=False).kind
+                == "symlink"
+            )
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+
+    def get_directory_info(self, path: str) -> DirectoryInfo:
+        try:
+            entries = self._session.files.listdir(self._absolute_path(path))
+        except (FileNotFoundError, NotADirectoryError):
+            return {}
+        return {
+            entry.name: (
+                "dir"
+                if entry.info.kind == "directory"
+                else "file"
+                if entry.info.kind == "file"
+                else "other"
+            )
+            for entry in entries
+        }
+
+    def _raw_delete_recursively(self, paths: list[str]) -> None:
+        for path in sorted(paths, key=len, reverse=True):
+            self._session.files.remove(self._absolute_path(path), recursive=True)
+
+    def _absolute_path(self, path: str) -> str:
+        return path if posixpath.isabs(path) else posixpath.join(self.get_cwd(), path)

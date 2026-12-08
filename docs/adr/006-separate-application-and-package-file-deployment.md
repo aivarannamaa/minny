@@ -12,6 +12,8 @@ Application files are selected by `tool.minny.deploy.files` and normally target 
 
 A file rule's `source-dir` defaults to the project directory and its include and exclude patterns select source-relative regular files. No file rules exist when `tool.minny.deploy.files` is omitted, and a rule's include and exclude patterns default to empty lists, so no application files are included implicitly. Selected paths retain their source-relative structure beneath `target-dir`, which defaults to the target's application root.
 
+Both kinds of rules contribute their resolved `target-dir` to the same deployment plan. The combined outputs determine what is retained when rules share a destination. [ADR 014](014-exact-project-deploy.md) defines the reconciliation scope and the global `no-delete` policy.
+
 A co-located package included with `-e .` does not replace or imply deployment of application files such as `main.py`.
 
 Packages are planned before application-file rules. When multiple planned inputs produce the same final target path, the later input wins without a diagnostic; later file rules can therefore replace package files deliberately. Inputs within one file rule are ordered by final target path and then source-relative path before applying the same rule.

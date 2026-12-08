@@ -115,6 +115,7 @@ class TargetPath:
 
 @dataclasses.dataclass
 class DeploymentPlan:
+    target_dirs: set[str] = dataclasses.field(default_factory=set)
     planned_items: list[PlannedFile | PlannedContent] = dataclasses.field(default_factory=list)
     package_files: list[PlannedPackageFile] = dataclasses.field(default_factory=list)
     actions: list[PreparedDeployAction] = dataclasses.field(default_factory=list)
@@ -874,7 +875,7 @@ class ProjectDeployer:
         self._plan_packages(plan)
         self._plan_files(plan)
         plan.internal_paths.add(self._tmgr.get_tracking_cookie_path())
-        self._validate_plan()
+        self._validate_plan(plan)
         plan.actions = self._prepare_actions(plan.planned_items, compiler, rescan=rescan)
         if not no_delete or rescan:
             self._prepare_deletions(plan, rescan=rescan)
@@ -890,6 +891,7 @@ class ProjectDeployer:
                 target_dir = self._tmgr.get_default_target()
             else:
                 target_dir = self._tmgr.resolve_project_target_dir(target_dir)
+            plan.target_dirs.add(target_dir)
             logger.debug(f"Deploying to {target_dir}")
 
             for installer_type in INSTALLER_NAMES:
@@ -962,6 +964,7 @@ class ProjectDeployer:
                 target_dir = self._tmgr.get_default_application_target()
             else:
                 target_dir = self._tmgr.resolve_project_target_dir(target_dir)
+            plan.target_dirs.add(target_dir)
 
             self._validate_file_patterns(deploy_spec.include, "include", index)
             self._validate_file_patterns(deploy_spec.exclude, "exclude", index)
@@ -1320,7 +1323,17 @@ class ProjectDeployer:
             source_info=source_info,
         )
 
-    def _validate_plan(self) -> None:
+    def _target_path(self, path: str) -> pathlib.PurePath:
+        if self._tmgr.get_dir_sep() == "\\":
+            return pathlib.PureWindowsPath(path)
+        return pathlib.PurePosixPath(path)
+
+    @staticmethod
+    def _cookie_path_key(path: pathlib.PurePath) -> tuple[str, ...]:
+        # Reserve case variants as well so the cookie is safe on case-insensitive targets.
+        return tuple(part.casefold() for part in path.parts)
+
+    def _validate_plan(self, plan: DeploymentPlan) -> None:
         no_delete_patterns = self._minny_settings.deploy.no_delete
         invalid_patterns = [
             pattern for pattern in no_delete_patterns if not pattern.startswith("/")
@@ -1330,6 +1343,57 @@ class ProjectDeployer:
                 "tool.minny.deploy.no-delete patterns must be absolute target paths: "
                 + ", ".join(map(repr, invalid_patterns))
             )
+
+        directories = {self._target_path(path) for path in plan.target_dirs}
+        anchor = self._target_path(self._tmgr.resolve_project_target_dir("/"))
+        for directory in sorted(directories):
+            if directory != anchor and (
+                anchor not in directory.parents or ".." in directory.relative_to(anchor).parts
+            ):
+                raise UserError(
+                    f"Deployment directory is outside the target filesystem: {str(directory)!r}"
+                )
+        outputs = {self._target_path(item.target_path) for item in plan.planned_items}
+        output_keys = {self._cookie_path_key(path) for path in outputs}
+        for internal_path in sorted(plan.internal_paths):
+            cookie = self._target_path(internal_path)
+            cookie_key = self._cookie_path_key(cookie)
+            if any(
+                self._cookie_path_key(path)[: len(cookie_key)] == cookie_key
+                for path in directories | outputs
+            ) or any(self._cookie_path_key(parent) in output_keys for parent in cookie.parents):
+                raise UserError(
+                    "Deployment conflicts with the Minny tracking cookie at "
+                    f"{self._tmgr.get_display_path(internal_path)!r}"
+                )
+
+        for path in sorted(outputs):
+            if not any(
+                directory in path.parents and ".." not in path.relative_to(directory).parts
+                for directory in directories
+            ):
+                raise UserError(f"Deployment output is outside its target directory: {str(path)!r}")
+        directory_paths = directories | {
+            parent for path in directories | outputs for parent in path.parents
+        }
+        conflicts = outputs & directory_paths
+        if conflicts:
+            raise UserError(
+                f"Deployment path is needed as both a file and directory: {str(min(conflicts))!r}"
+            )
+
+        # A local directory target already has an explicit filesystem anchor.
+        checked_paths = set(anchor.parents) | {anchor}
+        for path in sorted(directories | {self._target_path(path) for path in plan.desired_paths}):
+            for component in (*reversed(path.parents), path):
+                if component in checked_paths:
+                    continue
+                if self._tmgr.is_symlink(str(component)):
+                    raise UserError(
+                        "Deployment path uses a symbolic link: "
+                        f"{self._tmgr.get_display_path(str(component))!r}"
+                    )
+                checked_paths.add(component)
 
     def _get_matching_no_delete_pattern(
         self, target_path: str, no_delete_patterns: list[str]
@@ -1365,44 +1429,54 @@ class ProjectDeployer:
 
     def _prepare_deletions(self, plan: DeploymentPlan, *, rescan: bool = False) -> None:
         no_delete_patterns = self._minny_settings.deploy.no_delete
-        desired_paths = plan.desired_paths
-        visited_directories: set[str] = set()
+        desired_paths = {self._target_path(path) for path in plan.desired_paths}
+        internal_paths = {self._target_path(path) for path in plan.internal_paths}
+        cookie_keys = {self._cookie_path_key(path) for path in internal_paths}
+        cookie_parents = {
+            self._cookie_path_key(parent) for path in internal_paths for parent in path.parents
+        }
+        desired_parents = {parent for path in desired_paths for parent in path.parents}
+        target_dirs = {self._target_path(path): path for path in sorted(plan.target_dirs)}
+        target_dir_parents = {parent for directory in target_dirs for parent in directory.parents}
+        required_dirs = target_dirs.keys() | target_dir_parents
+        anchor = self._target_path(self._tmgr.resolve_project_target_dir("/"))
+        separator = self._tmgr.get_dir_sep()
 
-        def has_desired_descendant(path: str) -> bool:
-            separator = self._tmgr.get_dir_sep()
-            prefix = path.rstrip(separator) + separator
-            return any(desired_path.startswith(prefix) for desired_path in desired_paths)
+        def has_desired_descendants(path: pathlib.PurePath) -> bool:
+            return path in desired_parents or self._cookie_path_key(path) in cookie_parents
 
-        def inspect_directory(directory: str) -> None:
-            if directory in visited_directories:
+        def inspect_directory(directory: str, directory_key: pathlib.PurePath) -> None:
+            # A tracked directory can have been replaced with a link since the last deploy.
+            if directory_key != anchor and self._tmgr.is_symlink(directory):
                 return
-            visited_directories.add(directory)
 
             display_path = self._tmgr.get_display_path(directory)
             if self._get_matching_no_delete_pattern(
                 display_path, no_delete_patterns
-            ) is not None and not has_desired_descendant(directory):
+            ) is not None and not has_desired_descendants(directory_key):
                 plan.retained_paths.append(TargetPath(directory, is_dir=True))
                 return
 
             directory_info = self._get_directory_snapshot(plan, directory, rescan=rescan)
             for name, kind in sorted(directory_info.items()):
-                child_path = self._tmgr.join_path(directory, name)
+                child_key = directory_key / name
+                child_path = directory.rstrip(separator) + separator + name
                 child_display_path = self._tmgr.get_display_path(child_path)
                 child_is_dir = kind == "dir"
 
-                if child_path in desired_paths:
+                if self._cookie_path_key(child_key) in cookie_keys:
+                    continue
+                if child_key in desired_paths:
                     if child_is_dir:
                         plan.deletions.append(TargetPath(child_path, is_dir=True))
                     continue
 
-                child_has_desired_descendant = child_is_dir and has_desired_descendant(child_path)
                 if (
                     self._get_matching_no_delete_pattern(child_display_path, no_delete_patterns)
                     is not None
                 ):
-                    if child_has_desired_descendant:
-                        inspect_directory(child_path)
+                    if child_is_dir and has_desired_descendants(child_key):
+                        inspect_directory(child_path, child_key)
                     else:
                         plan.retained_paths.append(TargetPath(child_path, is_dir=child_is_dir))
                     continue
@@ -1415,12 +1489,18 @@ class ProjectDeployer:
                     self._pattern_may_match_descendant(child_display_path, pattern)
                     for pattern in no_delete_patterns
                 )
-                if child_has_desired_descendant or no_delete_may_match_descendant:
-                    inspect_directory(child_path)
+                if (
+                    child_key in required_dirs
+                    or has_desired_descendants(child_key)
+                    or no_delete_may_match_descendant
+                ):
+                    inspect_directory(child_path, child_key)
                 else:
                     plan.deletions.append(TargetPath(child_path, is_dir=True))
 
-        inspect_directory(self._tmgr.resolve_project_target_dir("/"))
+        for directory, path in target_dirs.items():
+            if not any(parent in target_dirs for parent in directory.parents):
+                inspect_directory(path, directory)
 
     def _get_directory_snapshot(
         self,
@@ -1469,6 +1549,7 @@ class ProjectDeployer:
         rescan: bool = False,
     ) -> None:
         print("Deployment plan (device will not be changed):")
+        self._show_target_dirs(plan)
         for action in sorted(plan.actions, key=lambda item: item.target_path):
             display_path = self._tmgr.get_display_path(action.target_path)
             if action.kind is DeployActionKind.WRITE:
@@ -1501,8 +1582,7 @@ class ProjectDeployer:
     ) -> None:
         print("Effective deployment settings:")
         print(f"  project: {self._project_dir}")
-        target_root = self._tmgr.resolve_project_target_dir("/")
-        print(f"  target root: {self._tmgr.get_display_path(target_root)}")
+        self._show_target_dirs(plan)
         target_state = "rescanned" if rescan else "cached where available"
         print(f"  target state: {target_state}")
         print(f"  application file rules: {len(self._minny_settings.deploy.files)}")
@@ -1526,6 +1606,10 @@ class ProjectDeployer:
         print(f"  deletion candidates: {len(plan.deletions)}")
         print()
 
+    def _show_target_dirs(self, plan: DeploymentPlan) -> None:
+        paths = sorted(self._tmgr.get_display_path(path) for path in plan.target_dirs)
+        print(f"  target directories: {', '.join(paths) if paths else '(none)'}")
+
     def _confirm_deletions(
         self,
         plan: DeploymentPlan,
@@ -1534,13 +1618,16 @@ class ProjectDeployer:
         rescan: bool,
     ) -> None:
         if command_name == "run":
-            print("Minny run first makes the entire target match the project.")
+            print("Minny run deploys to the configured target directories before running.")
         else:
-            print("Minny makes the entire target match the project.")
+            print("Minny reconciles the configured target directories with the project.")
 
         if logger.isEnabledFor(DEBUG):
             print()
             self._show_verbose_deletion_context(plan, rescan=rescan)
+        else:
+            self._show_target_dirs(plan)
+            print()
 
         print("These undeclared paths will be deleted:")
         print()

@@ -210,6 +210,9 @@ class TargetManager(ABC):
         stat_result = self.try_get_stat(path)
         return stat_result is not None and stat.S_ISREG(stat_result.st_mode)
 
+    def is_symlink(self, path: str) -> bool:
+        return False
+
     @abstractmethod
     def get_dir_sep(self) -> str: ...
 
@@ -469,7 +472,9 @@ class TargetManager(ABC):
         result: DirectoryInfo = {}
         for name in self.listdir(path):
             child_path = self.join_path(path, name)
-            if self.is_dir(child_path):
+            if self.is_symlink(child_path):
+                result[name] = "other"
+            elif self.is_dir(child_path):
                 result[name] = "dir"
             elif self.is_file(child_path):
                 result[name] = "file"

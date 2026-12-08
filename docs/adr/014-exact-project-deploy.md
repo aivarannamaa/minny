@@ -4,7 +4,7 @@ Status: Draft
 
 ### Context
 
-Minny treats a MicroPython or CircuitPython device primarily as a replaceable execution medium for the current project, closer to an Arduino-style build-and-flash workflow than to a shared general-purpose filesystem. The device is not durable project storage: firmware installation or recovery, filesystem corruption, and board replacement may destroy or make unavailable any state kept only there.
+A MicroPython or CircuitPython target can be dedicated to one project or shared by multiple applications. A firmware launcher may keep each app in its own directory and expose shared libraries. A Unix interpreter may share the host filesystem with unrelated programs. Target files can be lost when a device is replaced, its firmware is reinstalled, or its filesystem is corrupted.
 
 Additive deployment can let undeclared files participate in the application environment. For example, an application may appear to have complete dependency declarations only because a manually installed module is already present on the device. Stale modules, package files, application files, or metadata from previous projects can similarly affect imports and runtime behavior.
 
@@ -16,15 +16,17 @@ Wiping the device avoids these leftovers but also removes persistent runtime dat
 
 Planning also decides whether each desired file is unchanged, needs only a tracking refresh, or must be written. It first uses tracked source path, modification time, and module format to avoid unnecessary compilation; when that evidence is insufficient, it prepares the final bytes and compares their checksum with tracked or actual target content. A write action carries the prepared bytes and the source information observed during planning. Applying the plan writes those bytes and records that exact source information rather than inspecting the source again.
 
-Every existing path on the target device which is absent from the desired set becomes a deletion candidate. Deployment file and package rules determine desired outputs and their destinations; they do not limit the scope of exact reconciliation. File tracking from [ADR 013](013-track-written-files.md) can avoid uploading desired files whose contents are already correct, but tracking is an optimization rather than the source of deployment or deletion authority.
+The resolved `target-dir` values of all application-file and package rules define which directory trees Minny reconciles. Resolve `auto` using the target's applicable destination default. Each rule contributes its destination even when it selects zero files, so an empty desired set can clear old outputs. With no rules there are no directories to reconcile. A destination of `/` includes the whole target filesystem.
 
-The `tool.minny.deploy.no-delete` setting lists target path patterns which pruning must retain. When a no-delete rule matches a directory or an ancestor of a path, undeclared paths in the complete matching subtree are retained. Explicitly declared deployment outputs take precedence over no-delete rules and are still created or updated; the setting restricts deletion, not deployment. It neither protects a matching path from an explicitly configured write nor makes the retained state durable.
+Reconcile the union of those trees against the combined desired set from all rules. Rules targeting the same directory contribute to one plan. A nested destination is covered by its enclosing destination and receives the same global policies. Pruning applies to undeclared descendants of the selected directories. Preserve the selected directories themselves, and ensure path traversal and deletion stay within the selected trees on targets that support symlinks. File tracking from [ADR 013](013-track-written-files.md) can avoid uploading desired files whose contents are already correct.
+
+The deployment-wide `tool.minny.deploy.no-delete` setting applies to every selected directory. A pattern that matches a directory retains its undeclared descendants, including when the match is an ancestor of a selected destination. Explicitly declared outputs still take precedence and are created or updated. A rule targeting an app directory can reconcile that app's files, while a package rule targeting a shared `/lib` can add or update libraries with `/lib` in `no-delete`. This retains undeclared shared files and still permits overwriting a library at a declared path.
 
 No-delete patterns and other deploy path patterns use one POSIX-style glob model. Matching uses normalized final target paths after destination mapping and transformations such as compiling `.py` to `.mpy`.
 
 When omitted, `no-delete` defaults to `["/sd", "/rom", "/ram", "/boot.py", "/boot.txt", "/flash/boot.py", "/safemode.py", "/safemode.txt", "/repl.py", "/flash/SKIPSD", "/settings.toml", "/webrepl_cfg.py", "/flash/webrepl_cfg.py", "/boot_out.txt", "/.*", "/flash/.*"]`. These patterns conservatively retain conventional secondary, read-only, and temporary filesystem areas; device-specific boot, recovery, credential, and firmware-generated state; and top-level hidden state. Application entry points such as `main.py` and `code.py` are not retained by default. An explicit list replaces this default. `no-delete = []` provides no pruning exemptions, while `no-delete = ["/"]` retains every undeclared target path.
 
-Deletion consent is independent of no-delete configuration. If deletion candidates remain after applying no-delete rules, interactive deployment briefly explains whole-target reconciliation, shows the candidates, and asks for confirmation before any target mutation. The normal prompt points to `-v`, which additionally shows the effective deployment settings and plan counts. Non-interactive deployment refuses to delete unless `--yes` was supplied. The `--yes` option for `deploy` and `run` bypasses this confirmation for the current invocation but does not override no-delete rules. Dry-run displays the plan without prompting.
+Deletion consent is independent of no-delete configuration. If deletion candidates remain after applying no-delete rules, interactive deployment shows the resolved target directories and deletion candidates and asks for confirmation before any target mutation. The normal prompt points to `-v`, which additionally shows the effective deployment settings and plan counts. Non-interactive deployment requires `--yes` to proceed with deletions. The `--yes` option for `deploy` and `run` bypasses confirmation for the current invocation while retaining the no-delete policy. Dry-run displays the resolved target directories and the plan without prompting.
 
 The `--no-delete` option for `deploy` and `run` is a one-invocation override equivalent in deletion outcome to `no-delete = ["/"]`. Desired files are still deployed. Minny cannot guarantee an exact application environment when all deletion is disabled or when no-delete patterns retain state which can affect the application.
 
@@ -32,13 +34,13 @@ The `--rescan` option for `deploy` and `run` makes planning inspect actual targe
 
 `deploy --dry-run` constructs, validates, and displays the deployment plan without changing the device or asking for deletion confirmation. It may still sync the local project environment, prepare local outputs, and inspect the target.
 
-Required target-side Minny metadata participates in the desired deployment set rather than receiving an undocumented pruning exception. It is created or updated even when covered by a no-delete rule, like any other declared deployment output.
+Minny reserves the tracking cookie path. Pruning always preserves the cookie and the directories needed to reach it, even with `no-delete = []`. Before changing the target, Minny rejects any deployment rule or output that would overwrite the cookie, use it as a directory, or replace one of its parent directories with a file. Minny manages the cookie at the target's designated location regardless of deployment settings.
 
 ### Consequences
 
-- An undeclared module already present on the device cannot silently satisfy an incomplete project specification after exact deployment.
-- Switching projects removes stale files without requiring a complete device wipe.
-- Persistent runtime data, secrets, configuration, logs, and similar undeclared device state require no-delete rules.
+- Exact deployment removes stale files within the directories selected by the current rules. A directory dropped from the rules is outside that scope unless a remaining rule selects an ancestor.
+- A runtime can still import undeclared modules from shared or otherwise retained paths.
+- Persistent runtime data, secrets, configuration, logs, and similar undeclared state inside selected directories require no-delete rules.
 - No-delete rules provide deployment exemptions, not backup or durability; valuable target state must also exist elsewhere.
 - Unattended deployment which may prune the target requires `--yes`; configuration describes deletion exemptions rather than granting consent.
 - Broad no-delete rules can weaken reproducibility, while explicit deployment remains authoritative for every declared output.
@@ -48,6 +50,14 @@ Required target-side Minny metadata participates in the desired deployment set r
 - Additive deployment remains available but does not provide Minny's exact-environment guarantee.
 
 ### Alternatives considered
+
+#### Reconcile the whole target by default
+
+Whole-target reconciliation fits dedicated boards and can still be selected with a destination of `/`. Making it implicit would let deployment of one app prune sibling apps, shared libraries, and launcher files.
+
+#### Configure reconciliation directories separately
+
+A separate setting would give projects two lists of target directories to maintain. Deriving scope from deployment destinations keeps that configuration in one place. A global `no-delete` pattern makes a shared destination additive when needed.
 
 #### Track and remove only previously deployed files
 

@@ -12,13 +12,17 @@ from minny.target import DirectoryInfo, TargetManager, UserError
 logger = getLogger(__name__)
 
 
+def delete_local_paths(paths: list[str]) -> None:
+    for path in paths:
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path)
+        else:
+            os.remove(path)
+
+
 class DirTargetManager(TargetManager):
     def _raw_delete_recursively(self, paths: list[str]) -> None:
-        for path in paths:
-            if os.path.isdir(path):
-                shutil.rmtree(path)
-            else:
-                os.remove(path)
+        delete_local_paths(paths)
 
     def _raw_mkdir(self, path: str) -> None:
         os.mkdir(path)
@@ -44,6 +48,9 @@ class DirTargetManager(TargetManager):
             return os.stat(path)
         except OSError:
             return None
+
+    def is_symlink(self, path: str) -> bool:
+        return os.path.islink(path)
 
     def try_get_crc32(self, path: str) -> int | None:
         if not os.path.isfile(path):
@@ -123,9 +130,9 @@ class DirTargetManager(TargetManager):
         result: DirectoryInfo = {}
         with os.scandir(path) as entries:
             for entry in entries:
-                if entry.is_dir():
+                if entry.is_dir(follow_symlinks=False):
                     result[entry.name] = "dir"
-                elif entry.is_file():
+                elif entry.is_file(follow_symlinks=False):
                     result[entry.name] = "file"
                 else:
                     result[entry.name] = "other"

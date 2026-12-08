@@ -10,7 +10,9 @@ Minny needs a connection to Unix MicroPython on a remote host that can carry REP
 
 Use the system OpenSSH client for transport and a Python agent for remote file and process operations. The synchronous `minny.ssh.connect()` API returns a reusable session. The caller passes the session and a remote MicroPython executable to `minny.os_target.SshOsTargetManager`. The session owner closes the SSH connection and can use it for sequential managers.
 
-The manager asks the agent to start MicroPython with `-i` and uses the raw REPL over the child's stdin and stdout. It drains native stderr for diagnostics and sends interrupts through the agent. Closing the manager stops the child. Restarting starts a fresh child in the configured working directory, which defaults to the agent's initial directory. Target-manager file operations continue through the REPL, and tracking state lives under `~/.minny` on the remote account.
+The manager asks the agent to start MicroPython with `-i` and uses the raw REPL over the child's stdin and stdout. It drains native stderr for diagnostics and sends interrupts through the agent. Closing the manager stops the child. Restarting starts a fresh child in the configured working directory, which defaults to the agent's initial directory. The agent handles directory inventories, symlink checks, and recursive deletion. Minny still reads and writes target files through the REPL, and tracking state lives under `~/.minny` on the remote account.
+
+The working directory selects where the interpreter starts. Deployment scope comes from the resolved file and package destinations described in [ADR 014](014-exact-project-deploy.md). In particular, a host account's working directory and its shared library paths should only be reconciled when the project chooses them as deployment destinations.
 
 ### OpenSSH transport and authentication
 

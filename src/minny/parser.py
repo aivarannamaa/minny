@@ -213,11 +213,11 @@ def parse_arguments(raw_args: list[str] | None = None) -> Any:
 
     deploy_parser = top_subparsers.add_parser(
         "deploy",
-        help="Make target match the declared project environment",
+        help="Reconcile the configured target directories with the project",
         description=(
-            "Make the entire target filesystem match the declared project environment. "
-            "Declared outputs are written and undeclared paths are removed unless covered "
-            "by no-delete rules."
+            "Reconcile the configured target directories with the declared project environment. "
+            "Declared outputs are written and undeclared paths in those directories are removed "
+            "unless covered by no-delete rules."
         ),
     )
     _add_target_args(deploy_parser)
@@ -244,10 +244,10 @@ def parse_arguments(raw_args: list[str] | None = None) -> Any:
 
     run_parser = top_subparsers.add_parser(
         "run",
-        help="Make target match the project and run a local script",
+        help="Deploy the project and run a local script",
         description=(
-            "Deploy by making the entire target filesystem match the declared project "
-            "environment, then restart the interpreter and run a local script on the device."
+            "Reconcile the configured target directories with the declared project environment, "
+            "then restart the interpreter and run a local script on the device."
         ),
     )
     _add_target_args(run_parser)

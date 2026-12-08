@@ -836,7 +836,9 @@ def test_default_no_delete_patterns_retain_conventional_device_state(tmp_path, c
     assert "delete /flash/main.py" in output
 
 
-def test_exact_deploy_reconciles_paths_outside_deployment_destinations(tmp_path, capsys):
+def test_exact_deploy_leaves_paths_outside_deployment_destinations(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     project_dir = tmp_path / "project"
     target_dir = tmp_path / "target"
     cache_dir = tmp_path / "cache"
@@ -845,6 +847,7 @@ def test_exact_deploy_reconciles_paths_outside_deployment_destinations(tmp_path,
     cache_dir.mkdir()
     (project_dir / "main.py").write_text("VALUE = 1\n", encoding="utf-8")
     (target_dir / "outside-flash.py").write_text("OLD = True\n", encoding="utf-8")
+    (target_dir / "flash" / "old.py").write_text("OLD = True\n", encoding="utf-8")
     (project_dir / "pyproject.toml").write_text(
         """
 [tool.minny.deploy]
@@ -865,7 +868,131 @@ compile = []
 
     output = capsys.readouterr().out
     assert "write     /flash/main.py" in output
-    assert "delete /outside-flash.py" in output
+    assert "delete /flash/old.py" in output
+    assert "delete /outside-flash.py" not in output
+
+
+@pytest.mark.parametrize(
+    ("keep_shared_lib", "deploy_module"), [(False, False), (False, True), (True, True)]
+)
+def test_nested_destinations_reconcile_lib_once(
+    tmp_path: Path, keep_shared_lib: bool, deploy_module: bool
+) -> None:
+    project_dir = tmp_path / "project"
+    target_dir = tmp_path / "target"
+    cache_dir = tmp_path / "cache"
+    project_dir.mkdir()
+    lib_dir = target_dir / "lib"
+    lib_dir.mkdir(parents=True)
+    (lib_dir / "stale.py").write_text("STALE = True\n", encoding="utf-8")
+    (target_dir / "stale.py").write_text("STALE = True\n", encoding="utf-8")
+    (project_dir / "module.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (project_dir / "pyproject.toml").write_text(
+        f"""
+[tool.minny.deploy]
+no-delete = {'["/lib"]' if keep_shared_lib else "[]"}
+
+[[tool.minny.deploy.packages]]
+target-dir = "/lib"
+
+[[tool.minny.deploy.files]]
+target-dir = "/"
+
+[[tool.minny.deploy.files]]
+target-dir = "/lib"
+include = {json.dumps(["module.py"] if deploy_module else [])}
+compile = []
+""",
+        encoding="utf-8",
+    )
+    target = DirectoryInfoRecordingTargetManager(str(target_dir), str(cache_dir))
+    ProjectManager(str(project_dir), target, str(cache_dir)).deploy(yes=True, rescan=True)
+
+    assert target.directory_info_requests == [str(target_dir), str(lib_dir)]
+    assert not (target_dir / "stale.py").exists()
+    assert (lib_dir / "stale.py").exists() == keep_shared_lib
+    assert lib_dir.is_dir()
+    assert (lib_dir / "module.py").is_file() == deploy_module
+    assert (target_dir / ".minny" / "cookie").is_file()
+
+
+@pytest.mark.parametrize(
+    ("destination", "output"),
+    [
+        ("/.minny", "cookie"),
+        ("/.MINNY", "COOKIE"),
+        ("/", ".minny"),
+        ("/.minny/cookie/subdir", None),
+    ],
+)
+def test_deploy_rejects_tracking_cookie_collisions(
+    tmp_path: Path, destination: str, output: str | None
+) -> None:
+    project_dir = tmp_path / "project"
+    target_dir = tmp_path / "target"
+    cache_dir = tmp_path / "cache"
+    project_dir.mkdir()
+    target = DirTargetManager(str(target_dir), str(cache_dir))
+    original_cookie = target.create_new_tracking_cookie()
+    source_dir = project_dir / "payload"
+    source_dir.mkdir()
+    if output is not None:
+        (source_dir / output).write_text("replacement", encoding="utf-8")
+    (project_dir / "pyproject.toml").write_text(
+        f"""
+[tool.minny.deploy]
+no-delete = []
+packages = []
+
+[[tool.minny.deploy.files]]
+target-dir = "{destination}"
+source-dir = "payload"
+include = {json.dumps([output] if output is not None else [])}
+""",
+        encoding="utf-8",
+    )
+    with pytest.raises(UserError, match="conflicts with the Minny tracking cookie"):
+        ProjectManager(str(project_dir), target, str(cache_dir)).deploy(yes=True)
+    assert target.get_existing_tracking_cookie() == original_cookie
+
+
+@pytest.mark.parametrize("destination", ["/", "/old", "/old/nested"])
+def test_reconciliation_does_not_follow_target_symlinks(tmp_path: Path, destination: str) -> None:
+    project_dir = tmp_path / "project"
+    target_dir = tmp_path / "target"
+    cache_dir = tmp_path / "cache"
+    outside_dir = tmp_path / "outside"
+    project_dir.mkdir()
+    target_dir.mkdir()
+    (outside_dir / "nested").mkdir(parents=True)
+    outside_file = outside_dir / "nested" / "keep.txt"
+    outside_file.write_text("outside", encoding="utf-8")
+    link = target_dir / "old"
+    try:
+        link.symlink_to(outside_dir, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"Could not create test symlink: {exc}")
+    (project_dir / "pyproject.toml").write_text(
+        f"""
+[tool.minny.deploy]
+no-delete = []
+packages = []
+
+[[tool.minny.deploy.files]]
+target-dir = "{destination}"
+""",
+        encoding="utf-8",
+    )
+    target = DirTargetManager(str(target_dir), str(cache_dir))
+    manager = ProjectManager(str(project_dir), target, str(cache_dir))
+    if destination == "/":
+        manager.deploy(yes=True)
+        assert not link.is_symlink()
+    else:
+        with pytest.raises(UserError, match="uses a symbolic link"):
+            manager.deploy(yes=True)
+        assert link.is_symlink()
+    assert outside_file.read_text(encoding="utf-8") == "outside"
 
 
 def test_repeated_deploy_uses_tracked_directory_snapshots(tmp_path, capsys):
@@ -1125,7 +1252,7 @@ no-delete = []
     ).deploy()
 
     output = capsys.readouterr().out
-    assert "Minny makes the entire target match the project." in output
+    assert "Minny reconciles the configured target directories with the project." in output
     assert "These undeclared paths will be deleted:\n\n  /undeclared.py" in output
     assert "Effective deployment settings:" not in output
     assert "Re-run with -v before the command for details." in output
@@ -1166,7 +1293,7 @@ no-delete = ["/data"]
     output = capsys.readouterr().out
     assert "Effective deployment settings:" in output
     assert f"  project: {project_dir}" in output
-    assert "  target root: /" in output
+    assert "  target directories: /" in output
     assert "  target state: cached where available" in output
     assert "  application file rules: 0" in output
     assert "  package rules: 1" in output

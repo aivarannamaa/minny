@@ -221,12 +221,12 @@ def test_deploy_accepts_dry_run_no_delete_rescan_and_yes():
 
 
 @pytest.mark.parametrize("command", ["deploy", "run"])
-def test_deploying_command_help_explains_whole_target_reconciliation(command, capsys):
+def test_deploying_command_help_explains_destination_reconciliation(command, capsys):
     with pytest.raises(SystemExit):
         parse_arguments([command, "--help"])
 
     help_text = " ".join(capsys.readouterr().out.split())
-    assert "entire target filesystem match the declared project environment" in help_text
+    assert "configured target directories with the declared project environment" in help_text
 
 
 @pytest.mark.parametrize("extra_args, expected_no_restart", [([], False), (["--no-restart"], True)])
