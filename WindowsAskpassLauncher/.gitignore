@@ -1,0 +1,7 @@
+.vs/
+*.vcxproj.user
+ARM64/
+Win32/
+x64/
+Debug/
+Release/

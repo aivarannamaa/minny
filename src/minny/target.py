@@ -97,7 +97,7 @@ FALLBACK_BUILTIN_MODULES = [
     "math",
     "sys",
     "array",
-    # "binascii", # don't include it, as it may give false signal for reader/writer
+    # "binascii", # don't include it, as it may give false promise for reader/writer
     "collections",
     "errno",
     "hashlib",

@@ -25,7 +25,6 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-ssh = ["paramiko"]
 unix = ["ptyprocess"]
 
 [project.urls]
@@ -39,6 +38,14 @@ preview-features = ["malware-check"]
 
 [tool.uv.audit]
 malware-check = true
+
+[tool.uv.build-backend]
+source-include = [
+    "WindowsAskpassLauncher/*.slnx",
+    "WindowsAskpassLauncher/*.vcxproj",
+    "WindowsAskpassLauncher/*.vcxproj.filters",
+    "WindowsAskpassLauncher/*.cpp",
+]
 
 [tool.ruff]
 line-length = 100
@@ -54,6 +61,9 @@ ignore = [
     "UP012",
     "UP031", # TODO
 ]
+
+[tool.ruff.per-file-target-version]
+"src/minny/ssh/agent.py" = "py39"
 
 [tool.ty.src]
 include = ["src", "tests"]
@@ -73,7 +83,6 @@ dev = [
     "pyrefly>=0.29.0",
     "types-pyserial",
     # extras
-    "paramiko",
     "ptyprocess"
 ]
 

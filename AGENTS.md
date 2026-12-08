@@ -16,6 +16,7 @@
 ## Specifics
 
 - When writing or updating ADR-s, use single physical line per paragraph. The reader will use soft-wrapping.
+- All functions and top-level variables must have type annotations.
 
 ## Validating changes
 
