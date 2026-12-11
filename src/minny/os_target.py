@@ -23,6 +23,9 @@ logger: Logger = getLogger(__name__)
 
 
 class OsTargetManager(ProperTargetManager, ABC):
+    def infer_project_base(self) -> None:
+        return None
+
     def __init__(self, interpreter: str, *, submit_mode: str = PASTE_SUBMIT_MODE) -> None:
         self._interpreter = interpreter
         connection = self._create_connection(interpreter, [])

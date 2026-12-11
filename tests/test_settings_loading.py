@@ -42,7 +42,7 @@ def test_deploy_file_source_dir_defaults_to_project_root():
     )
 
     assert settings.deploy.files[0].source_dir == "."
-    assert settings.deploy.files[0].target_dir == "auto"
+    assert settings.deploy.files[0].target_dir == "."
     assert settings.deploy.files[0].compile == "auto"
     assert settings.deploy.files[0].no_compile == []
 

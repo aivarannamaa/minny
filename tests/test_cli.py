@@ -221,12 +221,20 @@ def test_deploy_accepts_dry_run_no_delete_rescan_and_yes():
 
 
 @pytest.mark.parametrize("command", ["deploy", "run"])
-def test_deploying_command_help_explains_destination_reconciliation(command, capsys):
+def test_deploying_command_help_explains_base_reconciliation(command, capsys):
     with pytest.raises(SystemExit):
         parse_arguments([command, "--help"])
 
     help_text = " ".join(capsys.readouterr().out.split())
-    assert "configured target directories with the declared project environment" in help_text
+    assert "target base with the declared project environment" in help_text
+
+
+def test_deploy_target_base_options() -> None:
+    assert not hasattr(parse_arguments(["deploy"]), "target_base")
+    assert parse_arguments(["deploy", "--target-base", "/apps/snake"]).target_base == "/apps/snake"
+    args = parse_arguments(["deploy", "--target-base", "/apps/snake/lib", "--no-delete"])
+    assert args.target_base == "/apps/snake/lib"
+    assert args.no_delete
 
 
 @pytest.mark.parametrize("extra_args, expected_no_restart", [([], False), (["--no-restart"], True)])

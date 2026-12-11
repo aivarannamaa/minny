@@ -16,7 +16,7 @@ Source code, credentials, configuration, and other lasting inputs must have an a
 
 ### Consequences
 
-Minny is primarily useful for a local-first workflow. Device-side changes made outside Minny are not treated as project inputs. Undeclared contents within deployment destinations are subject to pruning under [ADR 014](014-exact-project-deploy.md).
+Minny is primarily useful for a local-first workflow. Device-side changes made outside Minny are not treated as project inputs. Undeclared contents within the target base are subject to pruning under [ADR 014](014-exact-project-deploy.md).
 
 ### Alternatives considered
 

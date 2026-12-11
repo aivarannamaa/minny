@@ -213,14 +213,19 @@ def parse_arguments(raw_args: list[str] | None = None) -> Any:
 
     deploy_parser = top_subparsers.add_parser(
         "deploy",
-        help="Reconcile the configured target directories with the project",
+        help="Deploy the project and reconcile the target base",
         description=(
-            "Reconcile the configured target directories with the declared project environment. "
-            "Declared outputs are written and undeclared paths in those directories are removed "
-            "unless covered by no-delete rules."
+            "Reconcile the target base with the declared project environment. "
+            "Install packages outside the target base without pruning those directories."
         ),
     )
     _add_target_args(deploy_parser)
+    deploy_parser.add_argument(
+        "--target-base",
+        metavar="<path>",
+        help="Absolute target directory for relative paths and reconciliation",
+        default=argparse.SUPPRESS,
+    )
     deploy_parser.add_argument(
         "--dry-run",
         help="Show the deployment plan without changing the device",
@@ -246,11 +251,17 @@ def parse_arguments(raw_args: list[str] | None = None) -> Any:
         "run",
         help="Deploy the project and run a local script",
         description=(
-            "Reconcile the configured target directories with the declared project environment, "
+            "Reconcile the target base with the declared project environment, "
             "then restart the interpreter and run a local script on the device."
         ),
     )
     _add_target_args(run_parser)
+    run_parser.add_argument(
+        "--target-base",
+        metavar="<path>",
+        help="Absolute target directory for relative paths and reconciliation",
+        default=argparse.SUPPRESS,
+    )
     run_parser.add_argument(
         "--no-delete",
         help="Deploy desired files without deleting undeclared target files",

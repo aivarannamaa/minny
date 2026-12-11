@@ -239,21 +239,44 @@ class TargetManager(ABC):
         raise UserError("This target does not support RTC synchronization")
 
     def get_default_target(self) -> str:
+        target = self.find_default_library_dir(allow_relative=True)
+        if target is None:
+            raise AssertionError("Could not determine default target")
+        return target
+
+    def find_default_library_dir(
+        self, *, target_base: str | None = None, allow_relative: bool = False
+    ) -> str | None:
         sys_path = self.get_sys_path()
+        if target_base is not None and target_base != "/":
+            app_paths = {
+                target_base,
+                self.join_path(target_base, "lib"),
+                self.join_path(target_base, "libs"),
+            }
+            for entry in sys_path:
+                if entry in app_paths:
+                    return entry
+
         # M5-Flow 2.0.0 has both /lib and /flash/libs
         for candidate in ["/flash/lib", "/flash/libs", "/lib"]:
             if candidate in sys_path:
                 return candidate
 
         for entry in sys_path:
-            if "lib" in entry:
+            if "lib" in entry and (allow_relative or entry.startswith("/")):
                 return entry
-        raise AssertionError("Could not determine default target")
+        return None
 
-    def get_default_application_target(self) -> str:
-        library_target = self.get_default_target()
+    def get_default_application_target(self) -> str | None:
+        library_target = self.find_default_library_dir()
+        if library_target is None:
+            return None
         application_target, _ = self.split_dir_and_basename(library_target)
         return application_target
+
+    def infer_project_base(self) -> str | None:
+        return self.get_default_application_target()
 
     def resolve_project_target_dir(self, path: str) -> str:
         display_path = path.replace("\\", "/")

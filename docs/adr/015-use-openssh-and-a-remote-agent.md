@@ -12,7 +12,7 @@ Use the system OpenSSH client for transport and a Python agent for remote file a
 
 The manager asks the agent to start MicroPython with `-i` and uses the raw REPL over the child's stdin and stdout. It drains native stderr for diagnostics and sends interrupts through the agent. Closing the manager stops the child. Restarting starts a fresh child in the configured working directory, which defaults to the agent's initial directory. The agent handles directory inventories, symlink checks, and recursive deletion. Minny still reads and writes target files through the REPL, and tracking state lives under `~/.minny` on the remote account.
 
-The working directory selects where the interpreter starts. Deployment scope comes from the resolved file and package destinations described in [ADR 014](014-exact-project-deploy.md). In particular, a host account's working directory and its shared library paths should only be reconciled when the project chooses them as deployment destinations.
+The working directory selects where the interpreter starts. For project deployment, the caller supplies an explicit target base as described in [ADR 006](006-separate-application-and-package-file-deployment.md). The target base defines the pruning boundary under [ADR 014](014-exact-project-deploy.md).
 
 ### OpenSSH transport and authentication
 

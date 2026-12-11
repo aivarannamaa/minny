@@ -156,8 +156,15 @@ class DirTargetManager(TargetManager):
     def get_sys_implementation(self) -> dict[str, Any]:
         return {"name": "micropython", "version": (1, 27, 0), "_mpy": None}
 
-    def get_default_target(self) -> str:
-        return self.base_path
+    def find_default_library_dir(
+        self, *, target_base: str | None = None, allow_relative: bool = False
+    ) -> str:
+        if target_base is None:
+            return self.base_path
+        return (
+            super().find_default_library_dir(target_base=target_base, allow_relative=allow_relative)
+            or self.base_path
+        )
 
     def get_default_application_target(self) -> str:
         return self.base_path

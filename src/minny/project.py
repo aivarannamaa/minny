@@ -175,14 +175,18 @@ class ProjectManager:
         no_delete: bool = False,
         rescan: bool = False,
         yes: bool = False,
-        **kwargs,
-    ):
+        *,
+        target_base: str | None = None,
+        **kwargs: object,
+    ) -> None:
+        """Deploy using an explicit target base or the target's inferred base."""
         self._sync_and_deploy(
             mpy_cross_path,
             dry_run=dry_run,
             no_delete=no_delete,
             rescan=rescan,
             yes=yes,
+            target_base=target_base,
             command_name="deploy",
         )
 
@@ -194,14 +198,17 @@ class ProjectManager:
         no_delete: bool = False,
         rescan: bool = False,
         yes: bool = False,
-        **kwargs,
-    ):
+        *,
+        target_base: str | None = None,
+        **kwargs: object,
+    ) -> None:
         source = pathlib.Path(script).read_text(encoding="utf-8")
         self._sync_and_deploy(
             mpy_cross_path,
             no_delete=no_delete,
             rescan=rescan,
             yes=yes,
+            target_base=target_base,
             command_name="run",
         )
         self._tmgr.run_user_program_via_repl(
@@ -219,11 +226,13 @@ class ProjectManager:
         no_delete: bool = False,
         rescan: bool = False,
         yes: bool = False,
+        target_base: str | None = None,
         command_name: str = "deploy",
-    ):
+    ) -> None:
+        deployer = self._create_deployer(target_base)
         self._create_syncer().sync()
         compiler = Compiler(self._tmgr, mpy_cross_path, self._minny_cache_dir)
-        self._create_deployer().deploy(
+        deployer.deploy(
             compiler,
             dry_run=dry_run,
             no_delete=no_delete,
@@ -239,12 +248,13 @@ class ProjectManager:
             self._minny_settings,
         )
 
-    def _create_deployer(self) -> "ProjectDeployer":
+    def _create_deployer(self, target_base: str | None = None) -> "ProjectDeployer":
         return ProjectDeployer(
             self._project_dir,
             self._minny_cache_dir,
             self._minny_settings,
             self._tmgr,
+            target_base=target_base,
         )
 
 
@@ -827,13 +837,44 @@ class ProjectDeployer:
         minny_cache_dir: str,
         minny_settings: MinnySettings,
         tmgr: TargetManager,
-    ):
+        *,
+        target_base: str | None = None,
+    ) -> None:
         self._project_dir = os.path.abspath(project_dir)
         self._lib_dir = get_project_lib_dir(project_dir)
         self._lib_dir_mgr = create_project_lib_manager(project_dir, minny_cache_dir)
         self._minny_cache_dir = minny_cache_dir
         self._minny_settings = minny_settings
         self._tmgr = tmgr
+        resolved_base = (
+            tmgr.infer_project_base()
+            if target_base is None
+            else tmgr.resolve_project_target_dir(target_base)
+        )
+        if resolved_base is None:
+            raise UserError("Could not infer a target base. Supply --target-base explicitly.")
+        self._target_base: str = resolved_base
+        self._no_delete_patterns = self._resolve_no_delete_patterns()
+
+    def _resolve_destination(self, path: str) -> str:
+        display_path = path.replace("\\", "/")
+        if not display_path or "\0" in display_path or display_path.startswith("//"):
+            raise UserError(f"Invalid target directory: {path!r}")
+        if not display_path.startswith("/"):
+            display_path = posixpath.join(
+                self._tmgr.get_display_path(self._target_base), display_path
+            )
+        return self._tmgr.resolve_project_target_dir(posixpath.normpath(display_path))
+
+    def _resolve_no_delete_patterns(self) -> list[str]:
+        base = self._tmgr.get_display_path(self._target_base)
+        patterns = []
+        for pattern in self._minny_settings.deploy.no_delete:
+            path = pattern.replace("\\", "/")
+            if not path or path.startswith("//") or ".." in path.split("/") or "\0" in path:
+                raise UserError(f"Invalid tool.minny.deploy.no-delete pattern: {pattern!r}")
+            patterns.append(posixpath.normpath(posixpath.join(base, path)))
+        return patterns
 
     def deploy(
         self,
@@ -888,9 +929,11 @@ class ProjectDeployer:
         for deploy_spec in self._minny_settings.deploy.packages:
             target_dir = deploy_spec.target_dir
             if target_dir == "auto":
-                target_dir = self._tmgr.get_default_target()
+                target_dir = self._tmgr.find_default_library_dir(target_base=self._target_base)
+                if target_dir is None:
+                    target_dir = self._resolve_destination("lib")
             else:
-                target_dir = self._tmgr.resolve_project_target_dir(target_dir)
+                target_dir = self._resolve_destination(target_dir)
             plan.target_dirs.add(target_dir)
             logger.debug(f"Deploying to {target_dir}")
 
@@ -962,8 +1005,15 @@ class ProjectDeployer:
             target_dir = deploy_spec.target_dir
             if target_dir == "auto":
                 target_dir = self._tmgr.get_default_application_target()
+                if target_dir is None:
+                    target_dir = self._resolve_destination(".")
             else:
-                target_dir = self._tmgr.resolve_project_target_dir(target_dir)
+                target_dir = self._resolve_destination(target_dir)
+            if not self._is_in_target_base(target_dir):
+                raise UserError(
+                    "Application destination is outside the target base: "
+                    f"{self._tmgr.get_display_path(target_dir)!r}"
+                )
             plan.target_dirs.add(target_dir)
 
             self._validate_file_patterns(deploy_spec.include, "include", index)
@@ -1328,23 +1378,19 @@ class ProjectDeployer:
             return pathlib.PureWindowsPath(path)
         return pathlib.PurePosixPath(path)
 
+    def _is_in_target_base(self, path: str) -> bool:
+        base = self._target_path(self._target_base)
+        target = self._target_path(path)
+        return target == base or base in target.parents
+
     @staticmethod
     def _cookie_path_key(path: pathlib.PurePath) -> tuple[str, ...]:
         # Reserve case variants as well so the cookie is safe on case-insensitive targets.
         return tuple(part.casefold() for part in path.parts)
 
     def _validate_plan(self, plan: DeploymentPlan) -> None:
-        no_delete_patterns = self._minny_settings.deploy.no_delete
-        invalid_patterns = [
-            pattern for pattern in no_delete_patterns if not pattern.startswith("/")
-        ]
-        if invalid_patterns:
-            raise UserError(
-                "tool.minny.deploy.no-delete patterns must be absolute target paths: "
-                + ", ".join(map(repr, invalid_patterns))
-            )
-
-        directories = {self._target_path(path) for path in plan.target_dirs}
+        destination_dirs = {self._target_path(path) for path in plan.target_dirs}
+        directories = destination_dirs | {self._target_path(self._target_base)}
         anchor = self._target_path(self._tmgr.resolve_project_target_dir("/"))
         for directory in sorted(directories):
             if directory != anchor and (
@@ -1370,7 +1416,7 @@ class ProjectDeployer:
         for path in sorted(outputs):
             if not any(
                 directory in path.parents and ".." not in path.relative_to(directory).parts
-                for directory in directories
+                for directory in destination_dirs
             ):
                 raise UserError(f"Deployment output is outside its target directory: {str(path)!r}")
         directory_paths = directories | {
@@ -1394,6 +1440,18 @@ class ProjectDeployer:
                         f"{self._tmgr.get_display_path(str(component))!r}"
                     )
                 checked_paths.add(component)
+
+        if self._tmgr.is_file(self._target_base):
+            raise UserError(
+                f"Target base is a file: {self._tmgr.get_display_path(self._target_base)!r}"
+            )
+
+        for output in sorted(outputs):
+            if not self._is_in_target_base(str(output)) and self._tmgr.is_dir(str(output)):
+                raise UserError(
+                    "Additive package deployment cannot replace a directory at "
+                    f"{self._tmgr.get_display_path(str(output))!r}"
+                )
 
     def _get_matching_no_delete_pattern(
         self, target_path: str, no_delete_patterns: list[str]
@@ -1428,7 +1486,7 @@ class ProjectDeployer:
         )
 
     def _prepare_deletions(self, plan: DeploymentPlan, *, rescan: bool = False) -> None:
-        no_delete_patterns = self._minny_settings.deploy.no_delete
+        no_delete_patterns = self._no_delete_patterns
         desired_paths = {self._target_path(path) for path in plan.desired_paths}
         internal_paths = {self._target_path(path) for path in plan.internal_paths}
         cookie_keys = {self._cookie_path_key(path) for path in internal_paths}
@@ -1436,9 +1494,6 @@ class ProjectDeployer:
             self._cookie_path_key(parent) for path in internal_paths for parent in path.parents
         }
         desired_parents = {parent for path in desired_paths for parent in path.parents}
-        target_dirs = {self._target_path(path): path for path in sorted(plan.target_dirs)}
-        target_dir_parents = {parent for directory in target_dirs for parent in directory.parents}
-        required_dirs = target_dirs.keys() | target_dir_parents
         anchor = self._target_path(self._tmgr.resolve_project_target_dir("/"))
         separator = self._tmgr.get_dir_sep()
 
@@ -1489,18 +1544,12 @@ class ProjectDeployer:
                     self._pattern_may_match_descendant(child_display_path, pattern)
                     for pattern in no_delete_patterns
                 )
-                if (
-                    child_key in required_dirs
-                    or has_desired_descendants(child_key)
-                    or no_delete_may_match_descendant
-                ):
+                if has_desired_descendants(child_key) or no_delete_may_match_descendant:
                     inspect_directory(child_path, child_key)
                 else:
                     plan.deletions.append(TargetPath(child_path, is_dir=True))
 
-        for directory, path in target_dirs.items():
-            if not any(parent in target_dirs for parent in directory.parents):
-                inspect_directory(path, directory)
+        inspect_directory(self._target_base, self._target_path(self._target_base))
 
     def _get_directory_snapshot(
         self,
@@ -1549,7 +1598,7 @@ class ProjectDeployer:
         rescan: bool = False,
     ) -> None:
         print("Deployment plan (device will not be changed):")
-        self._show_target_dirs(plan)
+        self._show_deployment_scope(plan)
         for action in sorted(plan.actions, key=lambda item: item.target_path):
             display_path = self._tmgr.get_display_path(action.target_path)
             if action.kind is DeployActionKind.WRITE:
@@ -1582,14 +1631,14 @@ class ProjectDeployer:
     ) -> None:
         print("Effective deployment settings:")
         print(f"  project: {self._project_dir}")
-        self._show_target_dirs(plan)
+        self._show_deployment_scope(plan)
         target_state = "rescanned" if rescan else "cached where available"
         print(f"  target state: {target_state}")
         print(f"  application file rules: {len(self._minny_settings.deploy.files)}")
         print(f"  package rules: {len(self._minny_settings.deploy.packages)}")
-        if self._minny_settings.deploy.no_delete:
+        if self._no_delete_patterns:
             print("  no-delete:")
-            for pattern in self._minny_settings.deploy.no_delete:
+            for pattern in self._no_delete_patterns:
                 print(f"    {pattern}")
         else:
             print("  no-delete: []")
@@ -1606,9 +1655,18 @@ class ProjectDeployer:
         print(f"  deletion candidates: {len(plan.deletions)}")
         print()
 
-    def _show_target_dirs(self, plan: DeploymentPlan) -> None:
+    def _show_deployment_scope(self, plan: DeploymentPlan) -> None:
+        base = self._tmgr.get_display_path(self._target_base)
+        print(f"  target base: {base}")
         paths = sorted(self._tmgr.get_display_path(path) for path in plan.target_dirs)
         print(f"  target directories: {', '.join(paths) if paths else '(none)'}")
+        additive = sorted(
+            self._tmgr.get_display_path(path)
+            for path in plan.target_dirs
+            if not self._is_in_target_base(path)
+        )
+        if additive:
+            print(f"  additive package destinations: {', '.join(additive)}")
 
     def _confirm_deletions(
         self,
@@ -1618,15 +1676,15 @@ class ProjectDeployer:
         rescan: bool,
     ) -> None:
         if command_name == "run":
-            print("Minny run deploys to the configured target directories before running.")
+            print("Minny run reconciles the target base before running.")
         else:
-            print("Minny reconciles the configured target directories with the project.")
+            print("Minny reconciles the target base with the project.")
 
         if logger.isEnabledFor(DEBUG):
             print()
             self._show_verbose_deletion_context(plan, rescan=rescan)
         else:
-            self._show_target_dirs(plan)
+            self._show_deployment_scope(plan)
             print()
 
         print("These undeclared paths will be deleted:")

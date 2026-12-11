@@ -12,7 +12,7 @@ Minny is like [uv](https://docs.astral.sh/uv/) or [Poetry](https://python-poetry
 
 Minny follows a local-first deployment model: the project directory and its declarative configuration are the source of truth, while the connected device is a replaceable execution target. Think of the device filesystem as build output, not as the reliable home of your source code, credentials, configuration, or valuable device-generated data. Firmware installation or recovery, filesystem corruption, and replacing the board must not destroy the only copy of anything important.
 
-When you run `minny deploy`, Minny reconciles the directories selected by your file and package deployment rules with the declared project environment. It writes the declared outputs and removes undeclared paths within those directories unless a no-delete rule protects them.
+When you run `minny deploy`, Minny reconciles the target base with the declared project environment. It writes declared outputs and removes undeclared paths within the base unless a no-delete rule protects them. Package destinations outside the base receive only declared writes.
 
 > **Note:** Minny's project features are intended for code kept in a local folder on your development machine. If you edit files directly on the device and treat those files as the primary copy, Minny's deployment model is not a good fit.
 
@@ -34,14 +34,14 @@ mip = [
 
 [[tool.minny.deploy.files]]
 source-dir = "src"
-target-dir = "/flash"
+target-dir = "."  # the target base
 include = ["**/*.py", "configuration.json"]
 compile = "auto"  # compiles .py files on the fly except boot.py, main.py, and code.py
 
 # no need to mention deploying dependencies—these will be copied over by default
 ```
 
-Each application-file rule selects paths relative to `source-dir`, which defaults to the project directory (`"."`). `include` and `exclude` default to empty lists, so application files are deployed only when selected explicitly. `target-dir = "auto"` uses the target's application root. The default `compile = "auto"` compiles Python files except the source-root entry files _boot.py_, _main.py_, and _code.py_; use an array of glob patterns for explicit compilation selection and `no-compile` for exclusions.
+Each application-file rule selects paths relative to `source-dir`, which defaults to the project directory (`"."`). `include` and `exclude` default to empty lists, so application files are deployed only when selected explicitly. `target-dir` defaults to `"."`, the target base. Explicit `"auto"` selects the runtime's usual application directory when known. The default `compile = "auto"` compiles Python files except the source-root entry files _boot.py_, _main.py_, and _code.py_; use an array of glob patterns for explicit compilation selection and `no-compile` for exclusions.
 
 Here's another example for a CircuitPython app:
 
@@ -195,7 +195,7 @@ The application can include a co-located package by declaring `-e .` in the appr
 
 ### Runtime environment
 
-Deploy removes undeclared paths within the resolved file and package destinations. Keep lasting inputs locally or elsewhere, deploy them explicitly, and arrange for valuable runtime output to be exported from the device. Use no-delete rules to retain undeclared paths inside those destinations.
+Deploy removes undeclared paths within the target base. Keep lasting inputs locally or elsewhere, deploy them explicitly, and arrange for valuable runtime output to be exported from the device. Use no-delete rules to retain undeclared paths inside those destinations.
 
 Once you're ready to test your code, plug in a device and execute something like this:
 
@@ -208,7 +208,7 @@ Under the hood, this command performs the following steps:
 1. Perform a `minny sync` to make sure the _.minny/lib_ folder is in sync with your project specification.
 2. Transfer all explicitly declared packages to your device's `lib` folder, including a co-located package declared with `-e .`. By default, Minny compiles .py files to .mpy files on the fly.
 3. Copy the main files (e.g., _main.py_, _code.py_, _boot.py_, and helper modules) to the device's main folder, according to the deploy rules specified in _pyproject.toml_.
-4. Remove undeclared paths inside the configured destinations unless a no-delete rule protects them.
+4. Remove undeclared paths inside the target base unless a no-delete rule protects them.
 
 Now you can press Ctrl-D on your device and test your program. If you're not satisfied, edit some files and invoke the same command again—this time it will be faster as only changed files need to be updated on the device.
 
@@ -222,7 +222,11 @@ This performs a regular `deploy`, restarts the interpreter to provide fresh VM s
 
 Minny assumes target files are changed only through Minny and normally trusts its local record of target files and directory contents to make repeated deployment fast. Use `--rescan` with `deploy` or `run` after editing or creating device files with another tool; it rechecks desired files and refreshes target directory inventories before deployment.
 
-Each file or package rule's resolved `target-dir` selects a directory to reconcile, even if the rule selects zero files. Rules with overlapping destinations contribute to one deployment plan. An `auto` destination uses the target's default for application files or packages, and a destination of `/` includes the whole target filesystem. To install into a shared library directory while retaining its other files, add that directory to `tool.minny.deploy.no-delete`. Before deleting anything, Minny shows the resolved directories and deletion candidates and asks for confirmation. Run with `-v` before the command to also see the effective deployment settings and plan counts, or use `--yes` for unattended deployment. `tool.minny.deploy.no-delete` lists target globs which pruning must retain and defaults to `["/sd", "/rom", "/ram", "/boot.py", "/boot.txt", "/flash/boot.py", "/safemode.py", "/safemode.txt", "/repl.py", "/flash/SKIPSD", "/settings.toml", "/webrepl_cfg.py", "/flash/webrepl_cfg.py", "/boot_out.txt", "/.*", "/flash/.*"]`; an explicit list replaces this default. The defaults retain conventional device-specific boot, recovery, credential, firmware-generated, and top-level hidden state, but not application entry points such as _main.py_ and _code.py_. The `--no-delete` command-line option retains all undeclared paths for one invocation. No-delete rules limit deletion only: they do not make retained data durable, and they do not prevent explicitly configured files from being created or updated at matching paths.
+Use `deploy --target-base /apps/myapp` or `run --target-base /apps/myapp` to select the project directory on the target. On a board, Minny can infer the base from the runtime, such as `/` or `/flash`. With `--dir`, the target's `/` represents that local directory. Relative destinations and relative `tool.minny.deploy.no-delete` patterns resolve from the base. Application-file destinations must stay inside it.
+
+Package destinations default to `auto`, which uses the runtime's usual library directory when known and falls back to `lib` under the base. At package destinations outside the base, Minny creates or overwrites declared files and leaves undeclared files in place. For a package-only deploy into one library directory, select it with `--target-base` and set the package rule's `target-dir` to `.`. Add `--no-delete` to retain undeclared files there.
+
+Before deleting anything, Minny shows the resolved directories and deletion candidates and asks for confirmation. Run with `-v` before the command to also see the effective deployment settings and plan counts, or use `--yes` for unattended deployment. `tool.minny.deploy.no-delete` lists target globs which pruning must retain and defaults to `["/sd", "/rom", "/ram", "/boot.py", "/boot.txt", "/flash/boot.py", "/safemode.py", "/safemode.txt", "/repl.py", "/flash/SKIPSD", "/settings.toml", "/webrepl_cfg.py", "/flash/webrepl_cfg.py", "/boot_out.txt", "/.*", "/flash/.*"]`; an explicit list replaces this default. The defaults retain conventional device-specific boot, recovery, credential, firmware-generated, and top-level hidden state, but not application entry points such as _main.py_ and _code.py_. The `--no-delete` command-line option retains all undeclared paths for one invocation. No-delete rules limit deletion only: they do not make retained data durable, and they do not prevent explicitly configured files from being created or updated at matching paths.
 
 ### Lower-level commands
 If you prefer to manage your dependencies manually, you can use Minny's lower-level commands for installing, uninstalling, and listing. Some examples:

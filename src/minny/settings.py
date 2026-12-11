@@ -143,7 +143,7 @@ class SettingsReader:
 
         return DeployFilesItem(
             source_dir=self.read_string(table, "source-dir", ".", context_path=table_abs_path),
-            target_dir=self.read_string(table, "target-dir", "auto", context_path=table_abs_path),
+            target_dir=self.read_string(table, "target-dir", ".", context_path=table_abs_path),
             include=self.read_string_array(table, "include", [], context_path=table_abs_path),
             exclude=self.read_string_array(table, "exclude", [], context_path=table_abs_path),
             compile=self.read_compile_setting(

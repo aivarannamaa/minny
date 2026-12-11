@@ -78,7 +78,9 @@ class DirectoryInfoRecordingTargetManager(DirTargetManager):
 
 
 class FlashLayoutDirTargetManager(DirTargetManager):
-    def get_default_target(self):
+    def find_default_library_dir(
+        self, *, target_base: str | None = None, allow_relative: bool = False
+    ) -> str:
         return str(Path(self.base_path) / "flash" / "lib")
 
     def get_default_application_target(self):
@@ -873,9 +875,147 @@ compile = []
 
 
 @pytest.mark.parametrize(
+    ("base", "package_destination", "no_delete"),
+    [("/apps", "../lib", False), ("/apps", "/lib", False), ("/lib", ".", True)],
+)
+def test_shared_packages_are_additive(
+    tmp_path: Path, base: str, package_destination: str, no_delete: bool
+) -> None:
+    project_dir = tmp_path / "project"
+    package_dir = project_dir / "dependency"
+    package_dir.mkdir(parents=True)
+    (package_dir / "module.py").write_text("VALUE = 2\n", encoding="utf-8")
+    (package_dir / "package.json").write_text(
+        json.dumps(
+            {"name": "local-dependency", "version": "1.0", "urls": [["module.py", "module.py"]]}
+        ),
+        encoding="utf-8",
+    )
+    target_dir = tmp_path / "target"
+    for name in ("apps", "lib"):
+        directory = target_dir / name
+        directory.mkdir(parents=True)
+        (directory / "old.py").write_text("old\n", encoding="utf-8")
+    (target_dir / "lib" / "module.py").write_text("VALUE = 1\n", encoding="utf-8")
+    file_rule = (
+        """
+[[tool.minny.deploy.files]]
+include = ["main.py"]
+"""
+        if not no_delete
+        else ""
+    )
+    (project_dir / "main.py").write_text("import module\n", encoding="utf-8")
+    (project_dir / "pyproject.toml").write_text(
+        f"""
+[tool.minny.dependencies]
+mip = ["-e ./dependency"]
+
+[tool.minny.deploy]
+no-delete = []
+
+[[tool.minny.deploy.packages]]
+target-dir = "{package_destination}"
+compile = []
+{file_rule}
+""",
+        encoding="utf-8",
+    )
+    cache_dir = str(tmp_path / "cache")
+    target = DirectoryInfoRecordingTargetManager(str(target_dir), cache_dir)
+    ProjectManager(str(project_dir), target, cache_dir).deploy(
+        target_base=base, yes=True, no_delete=no_delete, rescan=not no_delete
+    )
+
+    assert (target_dir / "lib" / "module.py").read_text(encoding="utf-8") == "VALUE = 2\n"
+    assert (target_dir / "lib" / "old.py").is_file()
+    assert (target_dir / "apps" / "old.py").exists() == no_delete
+    assert target.directory_info_requests == ([] if no_delete else [str(target_dir / "apps")])
+
+
+def test_relative_no_delete_and_reconciliation_use_the_same_base(tmp_path: Path) -> None:
+    project_dir = tmp_path / "project"
+    project_dir.mkdir()
+    (project_dir / "pyproject.toml").write_text(
+        """
+[tool.minny.deploy]
+packages = []
+no-delete = ["data/**"]
+
+[[tool.minny.deploy.files]]
+target-dir = "app"
+""",
+        encoding="utf-8",
+    )
+    target_dir = tmp_path / "target"
+    base = target_dir / "slot"
+    (base / "data").mkdir(parents=True)
+    (base / "data" / "keep").touch()
+    (base / "stale").touch()
+    (target_dir / "sibling").touch()
+    cache_dir = str(tmp_path / "cache")
+    target = DirTargetManager(str(target_dir), cache_dir)
+    ProjectManager(str(project_dir), target, cache_dir).deploy(target_base="/slot", yes=True)
+
+    assert (base / "data" / "keep").is_file()
+    assert (target_dir / "sibling").is_file()
+    assert not (base / "stale").exists()
+
+
+def test_application_destination_cannot_escape_the_base(tmp_path: Path) -> None:
+    project_dir = tmp_path / "project"
+    project_dir.mkdir()
+    (project_dir / "pyproject.toml").write_text(
+        """
+[[tool.minny.deploy.files]]
+target-dir = "../outside"
+""",
+        encoding="utf-8",
+    )
+    cache_dir = str(tmp_path / "cache")
+    target = DirTargetManager(str(tmp_path / "target"), cache_dir)
+    with pytest.raises(UserError, match="outside the target base"):
+        ProjectManager(str(project_dir), target, cache_dir).deploy(target_base="/slot")
+
+
+def test_auto_packages_use_the_detected_app_library_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project_dir = tmp_path / "project"
+    project_dir.mkdir()
+    target_dir = tmp_path / "target"
+    expected_library = str(target_dir / "apps" / "snake" / "libs")
+    cache_dir = str(tmp_path / "cache")
+    target = DirTargetManager(str(target_dir), cache_dir)
+    monkeypatch.setattr(target, "get_sys_path", lambda: [str(target_dir / "lib"), expected_library])
+    manager = ProjectManager(str(project_dir), target, cache_dir)
+    plan = manager._create_deployer("/apps/snake")._create_plan(RecordingCompiler(), no_delete=True)
+
+    assert plan.target_dirs == {expected_library}
+
+
+def test_auto_package_fallback_requires_a_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project_dir = tmp_path / "project"
+    project_dir.mkdir()
+    target_dir = tmp_path / "target"
+    cache_dir = str(tmp_path / "cache")
+    target = DirTargetManager(str(target_dir), cache_dir)
+    monkeypatch.setattr(target, "find_default_library_dir", lambda **kwargs: None)
+    manager = ProjectManager(str(project_dir), target, cache_dir)
+    plan = manager._create_deployer("/apps/snake")._create_plan(RecordingCompiler(), no_delete=True)
+
+    assert plan.target_dirs == {str(target_dir / "apps" / "snake" / "lib")}
+    monkeypatch.setattr(target, "infer_project_base", lambda: None)
+    with pytest.raises(UserError, match="Supply --target-base explicitly"):
+        manager.deploy(no_delete=True)
+
+
+@pytest.mark.parametrize(
     ("keep_shared_lib", "deploy_module"), [(False, False), (False, True), (True, True)]
 )
-def test_nested_destinations_reconcile_lib_once(
+def test_base_walk_handles_nested_destinations_once(
     tmp_path: Path, keep_shared_lib: bool, deploy_module: bool
 ) -> None:
     project_dir = tmp_path / "project"
@@ -908,10 +1048,11 @@ compile = []
     target = DirectoryInfoRecordingTargetManager(str(target_dir), str(cache_dir))
     ProjectManager(str(project_dir), target, str(cache_dir)).deploy(yes=True, rescan=True)
 
-    assert target.directory_info_requests == [str(target_dir), str(lib_dir)]
+    expected_scans = [str(target_dir), str(lib_dir)] if deploy_module else [str(target_dir)]
+    assert target.directory_info_requests == expected_scans
     assert not (target_dir / "stale.py").exists()
     assert (lib_dir / "stale.py").exists() == keep_shared_lib
-    assert lib_dir.is_dir()
+    assert lib_dir.is_dir() == deploy_module
     assert (lib_dir / "module.py").is_file() == deploy_module
     assert (target_dir / ".minny" / "cookie").is_file()
 
@@ -1252,7 +1393,7 @@ no-delete = []
     ).deploy()
 
     output = capsys.readouterr().out
-    assert "Minny reconciles the configured target directories with the project." in output
+    assert "Minny reconciles the target base with the project." in output
     assert "These undeclared paths will be deleted:\n\n  /undeclared.py" in output
     assert "Effective deployment settings:" not in output
     assert "Re-run with -v before the command for details." in output
@@ -1293,6 +1434,7 @@ no-delete = ["/data"]
     output = capsys.readouterr().out
     assert "Effective deployment settings:" in output
     assert f"  project: {project_dir}" in output
+    assert "  target base: /" in output
     assert "  target directories: /" in output
     assert "  target state: cached where available" in output
     assert "  application file rules: 0" in output
@@ -1324,6 +1466,7 @@ def test_run_performs_regular_deploy_before_running_script(tmp_path, monkeypatch
         no_delete=False,
         rescan=False,
         yes=False,
+        target_base=None,
         command_name="deploy",
     ):
         tmgr.events.append(
@@ -1334,6 +1477,7 @@ def test_run_performs_regular_deploy_before_running_script(tmp_path, monkeypatch
                 no_delete,
                 rescan,
                 yes,
+                target_base,
                 command_name,
             )
         )
@@ -1345,9 +1489,10 @@ def test_run_performs_regular_deploy_before_running_script(tmp_path, monkeypatch
         mpy_cross_path="custom-mpy-cross",
         no_restart=no_restart,
         rescan=True,
+        target_base="/apps",
     )
 
     assert tmgr.events == [
-        ("deploy", "custom-mpy-cross", False, False, True, False, "run"),
+        ("deploy", "custom-mpy-cross", False, False, True, False, "/apps", "run"),
         ("run", "print('running')\n", not no_restart, True, [str(script_path)]),
     ]
