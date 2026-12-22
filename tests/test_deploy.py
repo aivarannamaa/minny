@@ -15,6 +15,7 @@ from tutils import create_dir_snapshot, prepare_tests_cache_dir
 from minny.common import UserError
 from minny.compiling import Compiler
 from minny.dir_target import DirTargetManager
+from minny.os_target import LocalOsTargetManager
 from minny.project import (
     DeployActionKind,
     DeploymentPlan,
@@ -22,6 +23,7 @@ from minny.project import (
     PlannedFile,
     ProjectManager,
 )
+from minny.target import PASTE_SUBMIT_MODE, RAW_SUBMIT_MODE
 
 
 class RecordingDirTargetManager(DirTargetManager):
@@ -1496,3 +1498,75 @@ def test_run_performs_regular_deploy_before_running_script(tmp_path, monkeypatch
         ("deploy", "custom-mpy-cross", False, False, True, False, "/apps", "run"),
         ("run", "print('running')\n", not no_restart, True, [str(script_path)]),
     ]
+
+
+@pytest.mark.skipif(
+    sys.platform not in {"darwin", "linux"} or shutil.which("micropython") is None,
+    reason="requires Unix MicroPython and POSIX PTYs",
+)
+@pytest.mark.parametrize("submit_mode", [RAW_SUBMIT_MODE, PASTE_SUBMIT_MODE])
+def test_local_project_run_deploys_imports_and_restarts(tmp_path: Path, submit_mode: str) -> None:
+    project_dir = tmp_path.resolve() / "project"
+    project_dir.mkdir()
+    package_dir = tmp_path.resolve() / "dependency"
+    package_dir.mkdir()
+    (package_dir / "package.json").write_text(
+        '{"name": "run-dependency", "urls": [["run_dependency.py", "source.py"]]}', encoding="utf-8"
+    )
+    (package_dir / "source.py").write_text("VALUE = 42\n", encoding="utf-8")
+    (project_dir / "pyproject.toml").write_text(
+        """
+[tool.minny.dependencies]
+mip = ["-e ../dependency"]
+
+[[tool.minny.deploy.packages]]
+compile = []
+
+[[tool.minny.deploy.files]]
+target-dir = "auto"
+include = ["**/*.py"]
+compile = []
+
+[[tool.minny.deploy.files]]
+source-dir = ".minny"
+target-dir = "should-not-exist"
+include = ["**/*.py"]
+compile = []
+""",
+        encoding="utf-8",
+    )
+    script = project_dir / "main.py"
+    script.write_text(
+        "import run_dependency\n"
+        "run_counter = globals().get('run_counter', 0) + 1\n"
+        "result = (run_dependency.VALUE, run_counter)\n",
+        encoding="utf-8",
+    )
+    minny_dir = project_dir / ".minny"
+    minny_dir.mkdir()
+    (minny_dir / "generated.py").touch()
+    (project_dir / "alias.py").symlink_to(minny_dir / "generated.py")
+    build_dir = minny_dir / "build"
+
+    target = LocalOsTargetManager(
+        "micropython", cwd=str(tmp_path.resolve()), submit_mode=submit_mode
+    )
+    try:
+        manager = ProjectManager(str(project_dir), target, str(tmp_path / "cache"))
+        manager.run(str(script))
+        assert target._evaluate("result") == (42, 1)
+        if submit_mode == PASTE_SUBMIT_MODE:
+            target._execute_without_output('line_breaks = """a\r\nb\nc"""')
+            assert target._evaluate("line_breaks") == "a\nb\nc"
+        manager.run(str(script), no_restart=True)
+        assert target._evaluate("result") == (42, 2)
+        manager.run(str(script))
+        assert target._evaluate("result") == (42, 1)
+        assert target.get_cwd() == str(tmp_path.resolve())
+        assert target.get_tracking_cookie_path() is None
+        assert target.tracker.has_tracking_info()
+    finally:
+        target.close()
+
+    assert (build_dir / "lib" / "run_dependency.py").is_file()
+    assert {path.name for path in build_dir.iterdir()} == {"main.py", "lib"}

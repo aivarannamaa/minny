@@ -51,8 +51,8 @@ def main(raw_args: list[str] | None = None) -> int:
 
     args_dict = vars(args)
 
+    tmgr: TargetManager | None = None
     try:
-        tmgr: TargetManager
         if args.main_command in ["cache", "init", "add", "remove", "sync"]:
             from minny.dir_target import DummyTargetManager
 
@@ -63,6 +63,8 @@ def main(raw_args: list[str] | None = None) -> int:
                 dir=args_dict.get("dir"),
                 minny_cache_dir=cache_dir,
                 uses_local_time=not args_dict.get("utc", False),
+                exe=args_dict.get("exe"),
+                submit_mode=args_dict.get("submit_mode"),
             )
             if args_dict.get("sync_rtc", False):
                 tmgr.sync_rtc()
@@ -121,5 +123,8 @@ def main(raw_args: list[str] | None = None) -> int:
     except subprocess.CalledProcessError:
         # assuming the subprocess (pip) already printed the error
         return 1
+    finally:
+        if tmgr is not None:
+            tmgr.close()
 
     return 0

@@ -150,10 +150,10 @@ class SerialConnection(MicroPythonConnection):
     def outgoing_is_empty(self):
         return self._serial.out_waiting == 0
 
-    def close(self):
+    def close(self) -> None:
         if self._serial is not None:
             try:
-                self._serial.cancel_read()
+                self.stop_reader()
                 if self._reading_thread:
                     self._reading_thread.join()
             finally:

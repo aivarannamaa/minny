@@ -6,6 +6,7 @@ import time
 from abc import ABC, abstractmethod
 from logging import Logger, getLogger
 
+from minny.common import UserError
 from minny.connection import MicroPythonConnection
 from minny.dir_target import delete_local_paths
 from minny.ssh import Session
@@ -26,7 +27,7 @@ class OsTargetManager(ProperTargetManager, ABC):
     def infer_project_base(self) -> None:
         return None
 
-    def __init__(self, interpreter: str, *, submit_mode: str = PASTE_SUBMIT_MODE) -> None:
+    def __init__(self, interpreter: str, *, submit_mode: str = RAW_SUBMIT_MODE) -> None:
         self._interpreter = interpreter
         connection = self._create_connection(interpreter, [])
         try:
@@ -39,6 +40,7 @@ class OsTargetManager(ProperTargetManager, ABC):
                 clean=False,
                 interrupt=False,
                 cwd=None,
+                persistent_tracking=False,
             )
         except BaseException:
             try:
@@ -54,10 +56,28 @@ class OsTargetManager(ProperTargetManager, ABC):
         pass
 
     def _restart_interpreter(self) -> None:
-        # TODO
+        self.close()
+        self._connection = self._create_connection(self._interpreter, [])
+        try:
+            self._welcome_text = self._fetch_welcome_text()
+        except BaseException:
+            try:
+                self.close()
+            except Exception:
+                logger.exception("Could not close the MicroPython process after restart failed")
+            raise
         self._is_prepared = False
+        self._cwd = None
         self._sys_path = None
-        raise NotImplementedError("TODO")
+        self._sys_implementation = None
+
+    def _fetch_welcome_text(self) -> str:
+        startup = self._connection.read_until(NORMAL_PROMPT, timeout=WAIT_OR_CRASH_TIMEOUT)
+        self._last_prompt = NORMAL_PROMPT
+        return self._tweak_welcome_text(self._decode(startup.removesuffix(NORMAL_PROMPT)))
+
+    def get_device_id(self) -> str:
+        return self._board_id or ""
 
     def _extract_block_without_splitting_chars(self, source_bytes: bytes) -> bytes:
         return source_bytes
@@ -147,19 +167,34 @@ class OsTargetManager(ProperTargetManager, ABC):
 
 
 class LocalOsTargetManager(OsTargetManager):
-    def __init__(self, interpreter: str) -> None:
+    def __init__(
+        self, interpreter: str, *, cwd: str | None = None, submit_mode: str = RAW_SUBMIT_MODE
+    ) -> None:
+        if submit_mode not in (RAW_SUBMIT_MODE, PASTE_SUBMIT_MODE):
+            raise UserError(f"Unsupported local MicroPython submit mode: {submit_mode!r}")
         executable = shutil.which(interpreter)
         if executable is None:
             msg = f"Executable {interpreter!r} not found. Please check your configuration!"
             if not os.path.isabs(interpreter):
                 msg += " You may need to provide its absolute path."
-            raise ConnectionRefusedError(msg)
-        super().__init__(executable)
+            raise UserError(msg)
+        self._launch_cwd = os.path.abspath(cwd or os.getcwd())
+        self._use_paste_mode = submit_mode == PASTE_SUBMIT_MODE
+        super().__init__(os.path.abspath(executable), submit_mode=submit_mode)
 
     def _create_connection(self, interpreter: str, launch_args: list[str]) -> MicroPythonConnection:
         from minny.subprocess_connection import SubprocessConnection
 
-        return SubprocessConnection(interpreter, ["-i"] + launch_args)
+        return SubprocessConnection(
+            interpreter,
+            ["-i", *launch_args],
+            cwd=self._launch_cwd,
+            preserve_output_newlines=self._use_paste_mode,
+        )
+
+    def _prepare_paste_input(self, script_bytes: bytes) -> tuple[bytes, bytes]:
+        # Unix MicroPython treats CR and LF as separate line breaks in paste mode.
+        return script_bytes.replace(b"\r\n", b"\n").replace(b"\r", b"\n"), b"\n"
 
     def is_symlink(self, path: str) -> bool:
         return os.path.islink(path if os.path.isabs(path) else os.path.join(self.get_cwd(), path))
@@ -179,43 +214,13 @@ class SshOsTargetManager(OsTargetManager):
     def __init__(self, session: Session, interpreter: str, *, cwd: str | None = None) -> None:
         self._session = session
         self._launch_cwd = session.info.initial_cwd if cwd is None else cwd
-        super().__init__(interpreter, submit_mode=RAW_SUBMIT_MODE)
+        super().__init__(interpreter)
 
     def _create_connection(self, interpreter: str, launch_args: list[str]) -> SshProcessConnection:
         process = self._session.start_process(
             [interpreter, "-i", *launch_args], cwd=self._launch_cwd
         )
         return SshProcessConnection(process)
-
-    def _fetch_welcome_text(self) -> str:
-        startup = self._connection.read_until(NORMAL_PROMPT, timeout=WAIT_OR_CRASH_TIMEOUT)
-        self._last_prompt = NORMAL_PROMPT
-        return self._tweak_welcome_text(self._decode(startup.removesuffix(NORMAL_PROMPT)))
-
-    def _restart_interpreter(self) -> None:
-        self.close()
-        self._connection = self._create_connection(self._interpreter, [])
-        try:
-            self._welcome_text = self._fetch_welcome_text()
-        except BaseException:
-            try:
-                self.close()
-            except Exception:
-                logger.exception("Could not close the MicroPython process after restart failed")
-            raise
-        self._is_prepared = False
-        self._cwd = None
-        self._sys_path = None
-        self._sys_implementation = None
-
-    def close(self) -> None:
-        self._connection.close()
-
-    def get_device_id(self) -> str:
-        return self._board_id or ""
-
-    def get_minny_folder_path(self) -> str:
-        return posixpath.join(self._session.info.home, ".minny")
 
     def get_dir_sep(self) -> str:
         return "/"

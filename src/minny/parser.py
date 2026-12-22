@@ -3,9 +3,14 @@ import sys
 from typing import Any
 
 from minny import __version__
+from minny.target import PASTE_SUBMIT_MODE, RAW_SUBMIT_MODE
 
-TARGET_SELECTION_OPTIONS = ("-p", "--port", "-d", "--dir")
-TARGET_OPTIONS = TARGET_SELECTION_OPTIONS + ("--utc", "--sync-rtc")
+TARGET_SELECTION_OPTIONS: tuple[str, ...] = ("-p", "--port", "-d", "--dir", "--exe")
+TARGET_OPTIONS: tuple[str, ...] = TARGET_SELECTION_OPTIONS + (
+    "--utc",
+    "--sync-rtc",
+    "--submit-mode",
+)
 
 
 def _process_remainder_args(args: Any, reminder: list[str]) -> list[str]:
@@ -59,6 +64,18 @@ def _add_target_args(parser: argparse.ArgumentParser) -> None:
         "--dir",
         help="Directory in the local filesystem",
         metavar="<path>",
+        default=argparse.SUPPRESS,
+    )
+    target_selection_group.add_argument(
+        "--exe",
+        help="Local Unix MicroPython executable",
+        metavar="<path>",
+        default=argparse.SUPPRESS,
+    )
+    target_group.add_argument(
+        "--submit-mode",
+        choices=(RAW_SUBMIT_MODE, PASTE_SUBMIT_MODE),
+        help="REPL submission mode for --exe (default: raw)",
         default=argparse.SUPPRESS,
     )
     target_group.add_argument(
@@ -179,13 +196,6 @@ def parse_arguments(raw_args: list[str] | None = None) -> Any:
         help="Don't show non-essential output",
         action="store_true",
     )
-    # connection_exclusive_group.add_argument(
-    #     "-e",
-    #     "--exe",
-    #     help="Interpreter executable (Unix or Windows port)",
-    #     metavar="<path>",
-    # )
-
     # Add target args at root level
     _add_target_args(main_parser)
 
@@ -303,12 +313,18 @@ def parse_arguments(raw_args: list[str] | None = None) -> Any:
     # when subparsers are involved. Parse trailing install specs manually.
     args, remainder = main_parser.parse_known_args(args=raw_args)
 
+    if hasattr(args, "exe") and (hasattr(args, "port") or hasattr(args, "dir")):
+        main_parser.error("argument --exe: not allowed with --port or --dir")
+
     if args.main_command in {"cache", "sync"}:
         target_option = _find_target_option(raw_args)
         if target_option is not None:
             main_parser.error(
                 f"argument {target_option}: not allowed with command '{args.main_command}'"
             )
+
+    if hasattr(args, "submit_mode") and not hasattr(args, "exe"):
+        main_parser.error("argument --submit-mode: requires --exe")
 
     bad_remainder = _process_remainder_args(args, remainder)
     if bad_remainder:

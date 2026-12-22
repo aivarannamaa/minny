@@ -33,6 +33,7 @@ from minny.lockfile import (
     write_sync_lock,
 )
 from minny.mip import MipInstaller
+from minny.os_target import LocalOsTargetManager
 from minny.pip import PipInstaller
 from minny.settings import INSTALLER_NAMES, MinnySettings, load_minny_settings_from_pyproject_toml
 from minny.sync_input import SyncInput
@@ -203,7 +204,7 @@ class ProjectManager:
         **kwargs: object,
     ) -> None:
         source = pathlib.Path(script).read_text(encoding="utf-8")
-        self._sync_and_deploy(
+        import_paths = self._sync_and_deploy(
             mpy_cross_path,
             no_delete=no_delete,
             rescan=rescan,
@@ -211,12 +212,21 @@ class ProjectManager:
             target_base=target_base,
             command_name="run",
         )
-        self._tmgr.run_user_program_via_repl(
-            source,
-            restart_interpreter_before_run=not no_restart,
-            populate_argv=True,
-            argv=[script],
-        )
+        if isinstance(self._tmgr, LocalOsTargetManager):
+            self._tmgr.run_user_program_via_repl(
+                source,
+                restart_interpreter_before_run=not no_restart,
+                populate_argv=True,
+                argv=[script],
+                import_paths=import_paths,
+            )
+        else:
+            self._tmgr.run_user_program_via_repl(
+                source,
+                restart_interpreter_before_run=not no_restart,
+                populate_argv=True,
+                argv=[script],
+            )
 
     def _sync_and_deploy(
         self,
@@ -228,11 +238,11 @@ class ProjectManager:
         yes: bool = False,
         target_base: str | None = None,
         command_name: str = "deploy",
-    ) -> None:
+    ) -> tuple[str, ...]:
         deployer = self._create_deployer(target_base)
         self._create_syncer().sync()
         compiler = Compiler(self._tmgr, mpy_cross_path, self._minny_cache_dir)
-        deployer.deploy(
+        plan = deployer.deploy(
             compiler,
             dry_run=dry_run,
             no_delete=no_delete,
@@ -240,6 +250,7 @@ class ProjectManager:
             yes=yes,
             command_name=command_name,
         )
+        return (deployer.target_base, *sorted(plan.target_dirs - {deployer.target_base}))
 
     def _create_syncer(self) -> "ProjectSyncer":
         return ProjectSyncer(
@@ -846,6 +857,11 @@ class ProjectDeployer:
         self._minny_cache_dir = minny_cache_dir
         self._minny_settings = minny_settings
         self._tmgr = tmgr
+        self._use_default_local_base = target_base is None and isinstance(
+            tmgr, LocalOsTargetManager
+        )
+        if self._use_default_local_base:
+            target_base = os.path.join(os.path.realpath(self._project_dir), ".minny", "build")
         resolved_base = (
             tmgr.infer_project_base()
             if target_base is None
@@ -855,6 +871,10 @@ class ProjectDeployer:
             raise UserError("Could not infer a target base. Supply --target-base explicitly.")
         self._target_base: str = resolved_base
         self._no_delete_patterns = self._resolve_no_delete_patterns()
+
+    @property
+    def target_base(self) -> str:
+        return self._target_base
 
     def _resolve_destination(self, path: str) -> str:
         display_path = path.replace("\\", "/")
@@ -885,7 +905,7 @@ class ProjectDeployer:
         rescan: bool = False,
         yes: bool = False,
         command_name: str = "deploy",
-    ) -> None:
+    ) -> DeploymentPlan:
         plan = self._create_plan(
             compiler,
             no_delete=no_delete,
@@ -895,7 +915,7 @@ class ProjectDeployer:
             self._show_dry_run(plan, no_delete, rescan=rescan)
             if rescan:
                 self._record_rescan_observations(plan)
-            return
+            return plan
 
         if plan.deletions and not yes:
             self._confirm_deletions(
@@ -904,6 +924,7 @@ class ProjectDeployer:
                 rescan=rescan,
             )
         self._execute_plan(plan)
+        return plan
 
     def _create_plan(
         self,
@@ -915,7 +936,9 @@ class ProjectDeployer:
         plan = DeploymentPlan()
         self._plan_packages(plan)
         self._plan_files(plan)
-        plan.internal_paths.add(self._tmgr.get_tracking_cookie_path())
+        cookie_path = self._tmgr.get_tracking_cookie_path()
+        if cookie_path is not None:
+            plan.internal_paths.add(cookie_path)
         self._validate_plan(plan)
         plan.actions = self._prepare_actions(plan.planned_items, compiler, rescan=rescan)
         if not no_delete or rescan:
@@ -929,9 +952,12 @@ class ProjectDeployer:
         for deploy_spec in self._minny_settings.deploy.packages:
             target_dir = deploy_spec.target_dir
             if target_dir == "auto":
-                target_dir = self._tmgr.find_default_library_dir(target_base=self._target_base)
-                if target_dir is None:
-                    target_dir = self._resolve_destination("lib")
+                runtime_dir = (
+                    None
+                    if self._use_default_local_base
+                    else self._tmgr.find_default_library_dir(target_base=self._target_base)
+                )
+                target_dir = runtime_dir or self._resolve_destination("lib")
             else:
                 target_dir = self._resolve_destination(target_dir)
             plan.target_dirs.add(target_dir)
@@ -1004,9 +1030,12 @@ class ProjectDeployer:
             source_dir = self._resolve_source_dir(deploy_spec.source_dir, index)
             target_dir = deploy_spec.target_dir
             if target_dir == "auto":
-                target_dir = self._tmgr.get_default_application_target()
-                if target_dir is None:
-                    target_dir = self._resolve_destination(".")
+                runtime_dir = (
+                    None
+                    if self._use_default_local_base
+                    else self._tmgr.get_default_application_target()
+                )
+                target_dir = runtime_dir or self._target_base
             else:
                 target_dir = self._resolve_destination(target_dir)
             if not self._is_in_target_base(target_dir):
@@ -1093,6 +1122,10 @@ class ProjectDeployer:
         source_dir: str,
         include_patterns: list[str],
     ) -> list[tuple[str, str]]:
+        minny_dir = pathlib.Path(self._project_dir, ".minny").resolve()
+        if pathlib.Path(source_dir).is_relative_to(minny_dir):
+            return []
+
         result = []
         for dirpath, dirnames, filenames in os.walk(source_dir, followlinks=False):
             rel_dir_path = os.path.relpath(dirpath, source_dir)
@@ -1100,7 +1133,8 @@ class ProjectDeployer:
             dirnames[:] = [
                 name
                 for name in sorted(dirnames)
-                if not os.path.islink(os.path.join(dirpath, name))
+                if pathlib.Path(dirpath, name) != minny_dir
+                and not os.path.islink(os.path.join(dirpath, name))
                 and any(
                     self._path_prefix_can_match(
                         rel_dir_parts + (name,),
@@ -1112,6 +1146,10 @@ class ProjectDeployer:
             for filename in sorted(filenames):
                 source_abs_path = os.path.join(dirpath, filename)
                 if not os.path.isfile(source_abs_path):
+                    continue
+                if os.path.islink(source_abs_path) and self._path_is_within(
+                    source_abs_path, str(minny_dir)
+                ):
                     continue
                 source_rel_path = pathlib.Path(
                     os.path.relpath(source_abs_path, source_dir)

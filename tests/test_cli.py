@@ -91,6 +91,9 @@ def test_main_configures_and_optionally_syncs_target_time(
         def sync_rtc(self):
             events.append("sync_rtc")
 
+        def close(self) -> None:
+            events.append("close")
+
     def create_target_manager(**kwargs):
         create_kwargs.update(kwargs)
         return FakeTargetManager()
@@ -108,7 +111,7 @@ def test_main_configures_and_optionally_syncs_target_time(
         minny.logger.handlers[:] = original_handlers
 
     assert create_kwargs["uses_local_time"] is expected_uses_local_time
-    assert expected_events == events
+    assert events == [*expected_events, "close"]
 
 
 @pytest.mark.parametrize(

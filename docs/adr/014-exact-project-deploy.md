@@ -36,7 +36,7 @@ The `--rescan` option for `deploy` and `run` makes planning inspect actual targe
 
 `deploy --dry-run` constructs, validates, and displays the deployment plan without changing the device or asking for deletion confirmation. It may still sync the local project environment, prepare local outputs, and inspect the target.
 
-Minny reserves the tracking cookie path. Pruning always preserves the cookie and the directories needed to reach it, even with `no-delete = []`. Before changing the target, Minny rejects any deployment rule or output that would overwrite the cookie, use it as a directory, or replace one of its parent directories with a file. The target manager determines the cookie location independently of the target base and deployment settings.
+For targets with persistent tracking, Minny reserves the tracking cookie path. Pruning always preserves the cookie and the directories needed to reach it, even with `no-delete = []`. Before changing the target, Minny rejects any deployment rule or output that would overwrite the cookie, use it as a directory, or replace one of its parent directories with a file. The target manager determines the cookie location independently of the target base and deployment settings.
 
 ### Consequences
 

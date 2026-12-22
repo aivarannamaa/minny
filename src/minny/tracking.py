@@ -69,7 +69,9 @@ class Tracker:
             minny_folder_path = self._tmgr.get_minny_folder_path()
             self._tracked_folders.setdefault(minny_folder_path, {})
             self._record_in_tracked_parent_directory(minny_folder_path, "dir")
-            self._record_in_tracked_parent_directory(self._tmgr.get_tracking_cookie_path(), "file")
+            cookie_path = self._tmgr.get_tracking_cookie_path()
+            assert cookie_path is not None
+            self._record_in_tracked_parent_directory(cookie_path, "file")
 
             path = self._get_tracking_info_path_for_cookie(cookie)
             # Need to match the new cookie with cache so that later we know it's ours
@@ -210,6 +212,9 @@ class Tracker:
 
 
 class DummyTracker(Tracker):
+    def has_tracking_info(self) -> bool:
+        return bool(self._tracked_files or self._tracked_folders)
+
     def _load_tracking_info(self) -> None:
         pass
 

@@ -220,6 +220,8 @@ minny --port COM4 run my-test.py
 
 This performs a regular `deploy`, restarts the interpreter to provide fresh VM state, and then sends the contents of _my-test.py_ to the REPL. Pass `--no-restart` to run in the current VM state instead.
 
+To run a project with local Unix MicroPython in paste mode, use `minny --exe micropython --submit-mode paste run my-test.py`. Local MicroPython uses raw mode by default.
+
 Minny assumes target files are changed only through Minny and normally trusts its local record of target files and directory contents to make repeated deployment fast. Use `--rescan` with `deploy` or `run` after editing or creating device files with another tool; it rechecks desired files and refreshes target directory inventories before deployment.
 
 Use `deploy --target-base /apps/myapp` or `run --target-base /apps/myapp` to select the project directory on the target. On a board, Minny can infer the base from the runtime, such as `/` or `/flash`. With `--dir`, the target's `/` represents that local directory. Relative destinations and relative `tool.minny.deploy.no-delete` patterns resolve from the base. Application-file destinations must stay inside it.

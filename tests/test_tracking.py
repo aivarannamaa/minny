@@ -1,6 +1,7 @@
 import json
 import uuid
 import zlib
+from pathlib import Path
 
 from minny.dir_target import DirTargetManager
 
@@ -141,7 +142,7 @@ def test_tracking_info_is_loaded_by_new_target_manager(tmp_path):
     assert third_tmgr.tracker.get_tracked_file_info(second_path) is not None
 
 
-def test_nonpersistent_tracking_does_not_create_cookie_or_cache_file(tmp_path):
+def test_nonpersistent_tracking_does_not_create_cookie_or_cache_file(tmp_path: Path) -> None:
     cache_dir = tmp_path / "cache"
     target_dir = tmp_path / "target"
     cache_dir.mkdir()
@@ -153,8 +154,11 @@ def test_nonpersistent_tracking_does_not_create_cookie_or_cache_file(tmp_path):
         persistent_tracking=False,
     )
 
+    assert not tmgr.tracker.has_tracking_info()
     tmgr.write_file(target_path, b"VALUE = 1\n")
 
+    assert tmgr.tracker.has_tracking_info()
     assert tmgr.tracker.get_tracked_file_info(target_path) is not None
+    assert tmgr.get_tracking_cookie_path() is None
     assert tmgr.get_existing_tracking_cookie() is None
     assert not (cache_dir / "devices").exists()

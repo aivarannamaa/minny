@@ -145,10 +145,11 @@ class TargetManager(ABC):
         minny_cache_dir: str | None = None,
         *,
         persistent_tracking: bool = True,
-    ):
+    ) -> None:
         from minny.tracking import DummyTracker, Tracker
 
         self._ensured_directories = set()
+        self._persistent_tracking = persistent_tracking
         if persistent_tracking:
             self._tracker = Tracker(self, minny_cache_dir)
         else:
@@ -158,21 +159,23 @@ class TargetManager(ABC):
     def tracker(self):
         return self._tracker
 
+    def close(self) -> None:
+        """Release any resources owned by the target manager."""
+
     @abstractmethod
     def get_device_id(self) -> str: ...
 
     @abstractmethod
     def get_minny_folder_path(self) -> str: ...
 
-    def _get_tracking_cookie_path(self) -> str:
+    def get_tracking_cookie_path(self) -> str | None:
+        if not self._persistent_tracking:
+            return None
         return self.join_path(self.get_minny_folder_path(), "cookie")
 
-    def get_tracking_cookie_path(self) -> str:
-        return self._get_tracking_cookie_path()
-
     def get_existing_tracking_cookie(self) -> str | None:
-        path = self._get_tracking_cookie_path()
-        if not self.is_file(path):
+        path = self.get_tracking_cookie_path()
+        if path is None or not self.is_file(path):
             return None
 
         try:
@@ -189,9 +192,11 @@ class TargetManager(ABC):
         return cookie
 
     def create_new_tracking_cookie(self) -> str:
+        path = self.get_tracking_cookie_path()
+        if path is None:
+            raise UserError("This target does not use a tracking cookie")
         new_cookie = str(uuid.uuid4())
         logger.info(f"Generated new cookie: {new_cookie}")
-        path = self._get_tracking_cookie_path()
         self._raw_ensure_dir_and_write_file(path, new_cookie.encode(ENCODING))
         return new_cookie
 
@@ -536,9 +541,11 @@ class ProperTargetManager(TargetManager, ABC):
         interrupt: bool,
         cwd: str | None,
         minny_cache_dir: str | None = None,
-    ):
+        *,
+        persistent_tracking: bool = True,
+    ) -> None:
         logger.info("Constructing ProperTargetManager of type %s", type(self).__name__)
-        super().__init__(minny_cache_dir)
+        super().__init__(minny_cache_dir, persistent_tracking=persistent_tracking)
         self._read_only_filesystem: bool | None = None
         self._connection: MicroPythonConnection = connection
         self._submit_mode = submit_mode or RAW_PASTE_SUBMIT_MODE
@@ -595,6 +602,9 @@ class ProperTargetManager(TargetManager, ABC):
 
         if self._epoch_year is None:
             self._epoch_year = self._fetch_epoch_year()
+
+    def close(self) -> None:
+        self._connection.close()
 
     def get_cwd(self) -> str:
         if self._cwd is None:
@@ -881,7 +891,11 @@ class ProperTargetManager(TargetManager, ABC):
             else:
                 self._submit_code_via_raw_mode(to_be_sent)
 
+    def _prepare_paste_input(self, script_bytes: bytes) -> tuple[bytes, bytes]:
+        return script_bytes, b"\r\n"
+
     def _submit_code_via_paste_mode(self, script_bytes: bytes) -> None:
+        script_bytes, input_newline = self._prepare_paste_input(script_bytes)
         # Go to paste mode
         self._ensure_normal_mode()
         self._write(PASTE_MODE_CMD)
@@ -895,7 +909,7 @@ class ProperTargetManager(TargetManager, ABC):
 
             # find proper block boundary
             while True:
-                expected_echo = block.replace(b"\r\n", b"\r\n" + PASTE_MODE_LINE_PREFIX)
+                expected_echo = block.replace(input_newline, b"\r\n" + PASTE_MODE_LINE_PREFIX)
                 if (
                     len(expected_echo) > self._write_block_size
                     or block.endswith(b"\r")
@@ -2147,6 +2161,8 @@ class ProperTargetManager(TargetManager, ABC):
         restart_interpreter_before_run: bool,
         populate_argv: bool,
         argv: list[str],
+        *,
+        import_paths: tuple[str, ...] = (),
     ) -> None:
         if restart_interpreter_before_run:
             self._restart_interpreter()
@@ -2156,6 +2172,12 @@ class ProperTargetManager(TargetManager, ABC):
             if restart_interpreter_before_run:
                 logger.debug("Ensuring normal mode after soft reboot")
                 self._ensure_normal_mode(force=True)
+
+        if import_paths:
+            self._execute_without_output(
+                f"__minny_helper.sys.path[:] = {list(import_paths)!r} + "
+                f"[path for path in __minny_helper.sys.path if path not in {import_paths!r}]"
+            )
 
         if populate_argv:
             # Let the program know that it runs via %Run
@@ -2222,7 +2244,22 @@ def create_target_manager(
     dir: str | None = None,
     minny_cache_dir: str | None = None,
     uses_local_time: bool = True,
+    *,
+    exe: str | None = None,
+    submit_mode: str | None = None,
 ) -> TargetManager:
+    if exe is not None:
+        if port is not None or dir is not None:
+            raise UserError("Select one target using --port, --dir or --exe")
+        from minny.os_target import LocalOsTargetManager
+
+        return LocalOsTargetManager(
+            exe, submit_mode=RAW_SUBMIT_MODE if submit_mode is None else submit_mode
+        )
+
+    if submit_mode is not None:
+        raise UserError("--submit-mode requires --exe")
+
     if port is None and dir is None:
         candidates = _infer_possible_targets()
         if not candidates:
