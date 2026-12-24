@@ -140,20 +140,15 @@ class TargetManager(ABC):
     This requirement is related to the caching used in TargetManager.
     """
 
-    def __init__(
-        self,
-        minny_cache_dir: str | None = None,
-        *,
-        persistent_tracking: bool = True,
-    ) -> None:
+    def __init__(self, minny_cache_dir: str | None = None) -> None:
         from minny.tracking import DummyTracker, Tracker
 
         self._ensured_directories = set()
-        self._persistent_tracking = persistent_tracking
-        if persistent_tracking:
-            self._tracker = Tracker(self, minny_cache_dir)
-        else:
-            self._tracker = DummyTracker(self, minny_cache_dir)
+        self._tracker: Tracker = (
+            DummyTracker(self)
+            if self.get_tracking_cookie_path() is None
+            else Tracker(self, minny_cache_dir)
+        )
 
     @property
     def tracker(self):
@@ -165,13 +160,9 @@ class TargetManager(ABC):
     @abstractmethod
     def get_device_id(self) -> str: ...
 
-    @abstractmethod
-    def get_minny_folder_path(self) -> str: ...
-
     def get_tracking_cookie_path(self) -> str | None:
-        if not self._persistent_tracking:
-            return None
-        return self.join_path(self.get_minny_folder_path(), "cookie")
+        """Return the path of the tracking cookie or None if this kind of target is not tracked."""
+        return None
 
     def get_existing_tracking_cookie(self) -> str | None:
         path = self.get_tracking_cookie_path()
@@ -541,11 +532,9 @@ class ProperTargetManager(TargetManager, ABC):
         interrupt: bool,
         cwd: str | None,
         minny_cache_dir: str | None = None,
-        *,
-        persistent_tracking: bool = True,
     ) -> None:
         logger.info("Constructing ProperTargetManager of type %s", type(self).__name__)
-        super().__init__(minny_cache_dir, persistent_tracking=persistent_tracking)
+        super().__init__(minny_cache_dir)
         self._read_only_filesystem: bool | None = None
         self._connection: MicroPythonConnection = connection
         self._submit_mode = submit_mode or RAW_PASTE_SUBMIT_MODE
@@ -665,10 +654,6 @@ class ProperTargetManager(TargetManager, ABC):
     def get_device_id(self) -> str:
         assert self._board_id is not None
         return self._board_id
-
-    def get_minny_folder_path(self) -> str:
-        # TODO:
-        return "/.minny"
 
     def get_sys_path(self) -> list[str]:
         if self._sys_path is None:
@@ -2289,7 +2274,7 @@ def create_target_manager(
     elif dir:
         from minny.dir_target import DirTargetManager
 
-        return DirTargetManager(dir, minny_cache_dir)
+        return DirTargetManager(dir)
     raise AssertionError("Expected a selected or auto-detected target")
 
 

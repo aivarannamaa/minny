@@ -78,7 +78,7 @@ def test_folders_are_equal():
 def test_build_matches_bundle():
     cache_dir = tempfile.mkdtemp()
     c = CircupInstaller(
-        tmgr=DirTargetManager(cache_dir, cache_dir),
+        tmgr=DirTargetManager(cache_dir),
         minny_cache_dir=cache_dir,
         target_dir=None,
     )

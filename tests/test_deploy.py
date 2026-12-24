@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 import pytest
-from tutils import create_dir_snapshot, prepare_tests_cache_dir
+from tutils import TrackedDirTargetManager, create_dir_snapshot, prepare_tests_cache_dir
 
 from minny.common import UserError
 from minny.compiling import Compiler
@@ -26,7 +26,7 @@ from minny.project import (
 from minny.target import PASTE_SUBMIT_MODE, RAW_SUBMIT_MODE
 
 
-class RecordingDirTargetManager(DirTargetManager):
+class RecordingDirTargetManager(TrackedDirTargetManager):
     def __init__(self, base_path: str, minny_cache_dir: str):
         self.written_paths: list[str] = []
         super().__init__(base_path, minny_cache_dir)
@@ -47,9 +47,9 @@ class RecordingDirTargetManager(DirTargetManager):
 
 
 class RunningDirTargetManager(DirTargetManager):
-    def __init__(self, base_path: str, minny_cache_dir: str):
+    def __init__(self, base_path: str):
         self.events = []
-        super().__init__(base_path, minny_cache_dir)
+        super().__init__(base_path)
 
     def run_user_program_via_repl(
         self,
@@ -69,7 +69,7 @@ class RunningDirTargetManager(DirTargetManager):
         )
 
 
-class DirectoryInfoRecordingTargetManager(DirTargetManager):
+class DirectoryInfoRecordingTargetManager(TrackedDirTargetManager):
     def __init__(self, base_path: str, minny_cache_dir: str):
         self.directory_info_requests: list[str] = []
         super().__init__(base_path, minny_cache_dir)
@@ -149,7 +149,7 @@ mip = ["-e {package_dir.as_posix()}"]
 
     manager = ProjectManager(
         str(project_dir),
-        DirTargetManager(str(target_dir), str(cache_dir)),
+        DirTargetManager(str(target_dir)),
         str(cache_dir),
     )
     manager.sync()
@@ -203,7 +203,7 @@ no-compile = ["nested/module.py"]
     compiler = RecordingCompiler()
     manager = ProjectManager(
         str(project_dir),
-        DirTargetManager(str(target_dir), str(cache_dir)),
+        DirTargetManager(str(target_dir)),
         str(cache_dir),
     )
     deployer = manager._create_deployer()
@@ -244,7 +244,7 @@ def test_default_app_file_selection_is_empty(tmp_path):
 
     manager = ProjectManager(
         str(project_dir),
-        DirTargetManager(str(target_dir), str(cache_dir)),
+        DirTargetManager(str(target_dir)),
         str(cache_dir),
     )
     plan = manager._create_deployer()._create_plan(RecordingCompiler(), no_delete=True)
@@ -272,7 +272,7 @@ compile = ["**/*.py"]
     compiler = RecordingCompiler()
     manager = ProjectManager(
         str(project_dir),
-        DirTargetManager(str(target_dir), str(cache_dir)),
+        DirTargetManager(str(target_dir)),
         str(cache_dir),
     )
     plan = manager._create_deployer()._create_plan(compiler, no_delete=True)
@@ -311,7 +311,7 @@ compile = []
 
     manager = ProjectManager(
         str(project_dir),
-        DirTargetManager(str(target_dir), str(cache_dir)),
+        DirTargetManager(str(target_dir)),
         str(cache_dir),
     )
     plan = manager._create_deployer()._create_plan(RecordingCompiler(), no_delete=True)
@@ -360,7 +360,7 @@ compile = []
 
     manager = ProjectManager(
         str(project_dir),
-        DirTargetManager(str(target_dir), str(cache_dir)),
+        DirTargetManager(str(target_dir)),
         str(cache_dir),
     )
     manager.sync()
@@ -392,7 +392,7 @@ compile = ["**/*.py"]
 
     manager = ProjectManager(
         str(project_dir),
-        DirTargetManager(str(target_dir), str(cache_dir)),
+        DirTargetManager(str(target_dir)),
         str(cache_dir),
     )
     plan = manager._create_deployer()._create_plan(RecordingCompiler(), no_delete=True)
@@ -422,7 +422,7 @@ include = ["main.py"]
 
     manager = ProjectManager(
         str(project_dir),
-        DirTargetManager(str(target_dir), str(cache_dir)),
+        DirTargetManager(str(target_dir)),
         str(cache_dir),
     )
     plan = manager._create_deployer()._create_plan(RecordingCompiler(), no_delete=True)
@@ -454,7 +454,7 @@ include = ["linked.py"]
 
     manager = ProjectManager(
         str(project_dir),
-        DirTargetManager(str(target_dir), str(cache_dir)),
+        DirTargetManager(str(target_dir)),
         str(cache_dir),
     )
     with pytest.raises(UserError, match="escapes source-dir through a symlink"):
@@ -479,7 +479,7 @@ include = [{json.dumps(pattern)}]
 
     manager = ProjectManager(
         str(project_dir),
-        DirTargetManager(str(target_dir), str(cache_dir)),
+        DirTargetManager(str(target_dir)),
         str(cache_dir),
     )
     with pytest.raises(UserError, match="normalized POSIX paths relative to source-dir"):
@@ -503,7 +503,7 @@ source-dir = ".."
 
     manager = ProjectManager(
         str(project_dir),
-        DirTargetManager(str(target_dir), str(cache_dir)),
+        DirTargetManager(str(target_dir)),
         str(cache_dir),
     )
     with pytest.raises(UserError, match="source-dir escapes the project directory"):
@@ -521,7 +521,7 @@ def test_basic_deploy(snapshot: dict[str, int], tmp_path):
     shutil.copytree(source_project_dir, project_dir, ignore=shutil.ignore_patterns(".minny"))
     (project_dir / "minny.lock").unlink()
 
-    tmgr = DirTargetManager(target_dir, cache_dir)
+    tmgr = DirTargetManager(target_dir)
     project_manager = ProjectManager(str(project_dir), tmgr, cache_dir)
     project_manager.deploy(mpy_cross_path=None)
 
@@ -611,6 +611,31 @@ compile = []
     assert target_path.read_text(encoding="utf-8") == "VALUE = 1\n"
 
 
+def test_directory_target_deploy_repairs_out_of_band_change_without_rescan(tmp_path: Path) -> None:
+    project_dir = tmp_path / "project"
+    target_dir = tmp_path / "target"
+    cache_dir = tmp_path / "cache"
+    project_dir.mkdir()
+    (project_dir / "main.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (project_dir / "pyproject.toml").write_text(
+        """
+[[tool.minny.deploy.files]]
+include = ["main.py"]
+compile = []
+""",
+        encoding="utf-8",
+    )
+    target_path = target_dir / "main.py"
+
+    for _ in range(2):
+        ProjectManager(str(project_dir), DirTargetManager(str(target_dir)), str(cache_dir)).deploy()
+        assert target_path.read_text(encoding="utf-8") == "VALUE = 1\n"
+        target_path.write_text("CHANGED_ON_TARGET = True\n", encoding="utf-8")
+
+    assert not (target_dir / ".minny").exists()
+    assert not (cache_dir / "devices").exists()
+
+
 def test_rescan_reuses_cached_desired_crc_without_recompiling(tmp_path):
     project_dir = tmp_path / "project"
     target_dir = tmp_path / "target"
@@ -629,7 +654,7 @@ include = ["module.py"]
 
     manager = ProjectManager(
         str(project_dir),
-        DirTargetManager(str(target_dir), str(cache_dir)),
+        TrackedDirTargetManager(str(target_dir), str(cache_dir)),
         str(cache_dir),
     )
     manager._create_deployer().deploy(RecordingCompiler(), no_delete=True)
@@ -663,7 +688,7 @@ no-delete = []
 
     ProjectManager(
         str(project_dir),
-        DirTargetManager(str(target_dir), str(cache_dir)),
+        TrackedDirTargetManager(str(target_dir), str(cache_dir)),
         str(cache_dir),
     ).deploy()
     generated_path = target_dir / "generated.txt"
@@ -708,7 +733,7 @@ compile = []
 
     ProjectManager(
         str(project_dir),
-        DirTargetManager(str(target_dir), str(cache_dir)),
+        TrackedDirTargetManager(str(target_dir), str(cache_dir)),
         str(cache_dir),
     ).deploy(no_delete=True)
     target_path = target_dir / "main.py"
@@ -716,7 +741,7 @@ compile = []
 
     ProjectManager(
         str(project_dir),
-        DirTargetManager(str(target_dir), str(cache_dir)),
+        TrackedDirTargetManager(str(target_dir), str(cache_dir)),
         str(cache_dir),
     ).deploy(dry_run=True, no_delete=True, rescan=True)
     assert target_path.read_text(encoding="utf-8") == "CHANGED_ON_TARGET = True\n"
@@ -747,7 +772,7 @@ no-delete = ["/data"]
 
     manager = ProjectManager(
         str(project_dir),
-        DirTargetManager(str(target_dir), str(cache_dir)),
+        TrackedDirTargetManager(str(target_dir), str(cache_dir)),
         str(cache_dir),
     )
     manager.deploy(dry_run=True)
@@ -760,7 +785,13 @@ no-delete = ["/data"]
     assert not (target_dir / ".minny").exists()
 
 
-def test_deploy_dry_run_applies_project_no_delete_root_pattern(tmp_path, capsys):
+@pytest.mark.parametrize(
+    ("tracked", "retained_path"),
+    [(True, "/undeclared.py"), (False, "/")],
+)
+def test_deploy_dry_run_applies_project_no_delete_root_pattern(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], tracked: bool, retained_path: str
+) -> None:
     project_dir = tmp_path / "project"
     target_dir = tmp_path / "target"
     cache_dir = tmp_path / "cache"
@@ -776,15 +807,16 @@ no-delete = ["/"]
         encoding="utf-8",
     )
 
-    manager = ProjectManager(
-        str(project_dir),
-        DirTargetManager(str(target_dir), str(cache_dir)),
-        str(cache_dir),
+    target = (
+        TrackedDirTargetManager(str(target_dir), str(cache_dir))
+        if tracked
+        else DirTargetManager(str(target_dir))
     )
+    manager = ProjectManager(str(project_dir), target, str(cache_dir))
     manager.deploy(dry_run=True)
 
     output = capsys.readouterr().out
-    assert "retain /undeclared.py (no-delete)" in output
+    assert f"  retain {retained_path} (no-delete)\n" in output
     assert "  delete " not in output
 
 
@@ -825,7 +857,7 @@ def test_default_no_delete_patterns_retain_conventional_device_state(tmp_path, c
 
     ProjectManager(
         str(project_dir),
-        DirTargetManager(str(target_dir), str(cache_dir)),
+        DirTargetManager(str(target_dir)),
         str(cache_dir),
     ).deploy(dry_run=True)
 
@@ -866,7 +898,7 @@ compile = []
 
     ProjectManager(
         str(project_dir),
-        FlashLayoutDirTargetManager(str(target_dir), str(cache_dir)),
+        FlashLayoutDirTargetManager(str(target_dir)),
         str(cache_dir),
     ).deploy(dry_run=True)
 
@@ -956,7 +988,7 @@ target-dir = "app"
     (base / "stale").touch()
     (target_dir / "sibling").touch()
     cache_dir = str(tmp_path / "cache")
-    target = DirTargetManager(str(target_dir), cache_dir)
+    target = DirTargetManager(str(target_dir))
     ProjectManager(str(project_dir), target, cache_dir).deploy(target_base="/slot", yes=True)
 
     assert (base / "data" / "keep").is_file()
@@ -975,7 +1007,7 @@ target-dir = "../outside"
         encoding="utf-8",
     )
     cache_dir = str(tmp_path / "cache")
-    target = DirTargetManager(str(tmp_path / "target"), cache_dir)
+    target = DirTargetManager(str(tmp_path / "target"))
     with pytest.raises(UserError, match="outside the target base"):
         ProjectManager(str(project_dir), target, cache_dir).deploy(target_base="/slot")
 
@@ -988,7 +1020,7 @@ def test_auto_packages_use_the_detected_app_library_directory(
     target_dir = tmp_path / "target"
     expected_library = str(target_dir / "apps" / "snake" / "libs")
     cache_dir = str(tmp_path / "cache")
-    target = DirTargetManager(str(target_dir), cache_dir)
+    target = DirTargetManager(str(target_dir))
     monkeypatch.setattr(target, "get_sys_path", lambda: [str(target_dir / "lib"), expected_library])
     manager = ProjectManager(str(project_dir), target, cache_dir)
     plan = manager._create_deployer("/apps/snake")._create_plan(RecordingCompiler(), no_delete=True)
@@ -1003,7 +1035,7 @@ def test_auto_package_fallback_requires_a_base(
     project_dir.mkdir()
     target_dir = tmp_path / "target"
     cache_dir = str(tmp_path / "cache")
-    target = DirTargetManager(str(target_dir), cache_dir)
+    target = DirTargetManager(str(target_dir))
     monkeypatch.setattr(target, "find_default_library_dir", lambda **kwargs: None)
     manager = ProjectManager(str(project_dir), target, cache_dir)
     plan = manager._create_deployer("/apps/snake")._create_plan(RecordingCompiler(), no_delete=True)
@@ -1075,7 +1107,7 @@ def test_deploy_rejects_tracking_cookie_collisions(
     target_dir = tmp_path / "target"
     cache_dir = tmp_path / "cache"
     project_dir.mkdir()
-    target = DirTargetManager(str(target_dir), str(cache_dir))
+    target = TrackedDirTargetManager(str(target_dir), str(cache_dir))
     original_cookie = target.create_new_tracking_cookie()
     source_dir = project_dir / "payload"
     source_dir.mkdir()
@@ -1126,7 +1158,7 @@ target-dir = "{destination}"
 """,
         encoding="utf-8",
     )
-    target = DirTargetManager(str(target_dir), str(cache_dir))
+    target = DirTargetManager(str(target_dir))
     manager = ProjectManager(str(project_dir), target, str(cache_dir))
     if destination == "/":
         manager.deploy(yes=True)
@@ -1225,7 +1257,7 @@ no-delete = ["/"]
 
     manager = ProjectManager(
         str(project_dir),
-        DirTargetManager(str(target_dir), str(cache_dir)),
+        TrackedDirTargetManager(str(target_dir), str(cache_dir)),
         str(cache_dir),
     )
     manager.deploy()
@@ -1257,7 +1289,7 @@ compile = []
 
     manager = ProjectManager(
         str(project_dir),
-        DirTargetManager(str(target_dir), str(cache_dir)),
+        DirTargetManager(str(target_dir)),
         str(cache_dir),
     )
     manager.deploy()
@@ -1292,7 +1324,7 @@ compile = []
 
     ProjectManager(
         str(project_dir),
-        DirTargetManager(str(target_dir), str(cache_dir)),
+        DirTargetManager(str(target_dir)),
         str(cache_dir),
     ).deploy(yes=True)
 
@@ -1323,7 +1355,7 @@ compile = []
 
     manager = ProjectManager(
         str(project_dir),
-        DirTargetManager(str(target_dir), str(cache_dir)),
+        TrackedDirTargetManager(str(target_dir), str(cache_dir)),
         str(cache_dir),
     )
     with pytest.raises(UserError, match=r"re-run with --yes"):
@@ -1359,7 +1391,7 @@ compile = []
 
     ProjectManager(
         str(project_dir),
-        DirTargetManager(str(target_dir), str(cache_dir)),
+        DirTargetManager(str(target_dir)),
         str(cache_dir),
     ).deploy(yes=True)
 
@@ -1390,7 +1422,7 @@ no-delete = []
 
     ProjectManager(
         str(project_dir),
-        DirTargetManager(str(target_dir), str(cache_dir)),
+        DirTargetManager(str(target_dir)),
         str(cache_dir),
     ).deploy()
 
@@ -1429,7 +1461,7 @@ no-delete = ["/data"]
     with pytest.raises(UserError, match="Deployment cancelled"):
         ProjectManager(
             str(project_dir),
-            DirTargetManager(str(target_dir), str(cache_dir)),
+            DirTargetManager(str(target_dir)),
             str(cache_dir),
         ).deploy()
 
@@ -1458,7 +1490,7 @@ def test_run_performs_regular_deploy_before_running_script(tmp_path, monkeypatch
     script_path = project_dir / "test_script.py"
     script_path.write_text("print('running')\n", encoding="utf-8")
 
-    tmgr = RunningDirTargetManager(str(target_dir), str(cache_dir))
+    tmgr = RunningDirTargetManager(str(target_dir))
     manager = ProjectManager(str(project_dir), tmgr, str(cache_dir))
 
     def sync_and_deploy(

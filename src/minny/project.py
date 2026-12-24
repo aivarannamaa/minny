@@ -136,12 +136,8 @@ def get_project_lib_dir(project_dir: str) -> str:
     return os.path.join(project_dir, ".minny", "lib")
 
 
-def create_project_lib_manager(project_dir: str, minny_cache_dir: str) -> DirTargetManager:
-    return DirTargetManager(
-        get_project_lib_dir(project_dir),
-        minny_cache_dir,
-        persistent_tracking=False,
-    )
+def create_project_lib_manager(project_dir: str) -> DirTargetManager:
+    return DirTargetManager(get_project_lib_dir(project_dir))
 
 
 class ProjectManager:
@@ -278,7 +274,7 @@ class ProjectSyncer:
     ):
         self._project_dir = project_dir
         self._lib_dir = get_project_lib_dir(project_dir)
-        self._lib_dir_mgr = create_project_lib_manager(project_dir, minny_cache_dir)
+        self._lib_dir_mgr = create_project_lib_manager(project_dir)
         self._minny_cache_dir = minny_cache_dir
         self._minny_settings = minny_settings
 
@@ -853,7 +849,7 @@ class ProjectDeployer:
     ) -> None:
         self._project_dir = os.path.abspath(project_dir)
         self._lib_dir = get_project_lib_dir(project_dir)
-        self._lib_dir_mgr = create_project_lib_manager(project_dir, minny_cache_dir)
+        self._lib_dir_mgr = create_project_lib_manager(project_dir)
         self._minny_cache_dir = minny_cache_dir
         self._minny_settings = minny_settings
         self._tmgr = tmgr
@@ -1653,7 +1649,7 @@ class ProjectDeployer:
 
         for retained_path in sorted(plan.retained_paths, key=lambda item: item.path):
             display_path = self._tmgr.get_display_path(retained_path.path)
-            suffix = "/" if retained_path.is_dir else ""
+            suffix = "/" if retained_path.is_dir and display_path != "/" else ""
             print(f"  retain {display_path}{suffix} (no-delete)")
 
         for deletion in sorted(plan.deletions, key=lambda item: item.path):

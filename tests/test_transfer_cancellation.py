@@ -4,12 +4,12 @@ import threading
 from types import SimpleNamespace
 
 import pytest
+from tutils import TrackedDirTargetManager
 
 from minny import TransferCancelled
 from minny.bare_metal_target import BareMetalTargetManager
 from minny.common import ManagementError
 from minny.connection import MicroPythonConnection
-from minny.dir_target import DirTargetManager
 
 
 def test_cancelled_directory_write_invalidates_tracking(tmp_path):
@@ -17,7 +17,7 @@ def test_cancelled_directory_write_invalidates_tracking(tmp_path):
     target_dir.mkdir()
     path = str(target_dir / "file")
     cache_dir = str(tmp_path / "cache")
-    target = DirTargetManager(str(target_dir), cache_dir)
+    target = TrackedDirTargetManager(str(target_dir), cache_dir)
     target.write_file(path, b"old contents")
     data = b"x" * 8192
     cancel_event = threading.Event()
@@ -32,7 +32,7 @@ def test_cancelled_directory_write_invalidates_tracking(tmp_path):
         )
 
     assert (target_dir / "file").read_bytes() == data[:4096]
-    reopened = DirTargetManager(str(target_dir), cache_dir)
+    reopened = TrackedDirTargetManager(str(target_dir), cache_dir)
     assert reopened.tracker.get_tracked_file_info(path) is None
 
     with pytest.raises(TransferCancelled):
@@ -44,13 +44,13 @@ def test_new_file_restores_tracked_parent_only_after_success(tmp_path):
     target_dir = tmp_path / "target"
     target_dir.mkdir()
     cache_dir = str(tmp_path / "cache")
-    target = DirTargetManager(str(target_dir), cache_dir)
+    target = TrackedDirTargetManager(str(target_dir), cache_dir)
     target.write_file(str(target_dir / "existing"), b"old contents")
     original_directory = target.get_directory_info(str(target_dir))
     target.tracker.record_directory(str(target_dir), original_directory)
 
     target.write_file(str(target_dir / "new"), b"new contents")
-    reopened = DirTargetManager(str(target_dir), cache_dir)
+    reopened = TrackedDirTargetManager(str(target_dir), cache_dir)
     assert reopened.tracker.get_tracked_directory_info(str(target_dir)) == {
         **original_directory,
         "new": "file",
@@ -65,7 +65,7 @@ def test_new_file_restores_tracked_parent_only_after_success(tmp_path):
     with pytest.raises(OSError, match="Local read failed"):
         target.write_file_ex(path, io.BytesIO(data), len(data), fail_after_first_block)
 
-    reopened = DirTargetManager(str(target_dir), cache_dir)
+    reopened = TrackedDirTargetManager(str(target_dir), cache_dir)
     assert reopened.tracker.get_tracked_directory_info(str(target_dir)) is None
     assert reopened.tracker.get_tracked_file_info(path) is None
 

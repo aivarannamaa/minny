@@ -66,11 +66,11 @@ class Tracker:
             else:
                 logger.info("Replacing existing tracking cookie written by another Minny")
             cookie = self._tmgr.create_new_tracking_cookie()
-            minny_folder_path = self._tmgr.get_minny_folder_path()
-            self._tracked_folders.setdefault(minny_folder_path, {})
-            self._record_in_tracked_parent_directory(minny_folder_path, "dir")
             cookie_path = self._tmgr.get_tracking_cookie_path()
             assert cookie_path is not None
+            minny_folder_path, _ = self._tmgr.split_dir_and_basename(cookie_path)
+            self._tracked_folders.setdefault(minny_folder_path, {})
+            self._record_in_tracked_parent_directory(minny_folder_path, "dir")
             self._record_in_tracked_parent_directory(cookie_path, "file")
 
             path = self._get_tracking_info_path_for_cookie(cookie)

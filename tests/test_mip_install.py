@@ -11,7 +11,7 @@ from minny.mip import MipInstaller
 def test_mip_resolved_installation_specs(tmp_path):
     project_dir = tmp_path / "project"
     installer = MipInstaller(
-        tmgr=DirTargetManager(str(project_dir / ".minny" / "lib"), str(tmp_path / "cache")),
+        tmgr=DirTargetManager(str(project_dir / ".minny" / "lib")),
         target_dir=None,
         minny_cache_dir=str(tmp_path / "cache"),
     )
@@ -100,7 +100,7 @@ def test_local_mip_package_with_dependency(tmp_path):
         encoding="utf-8",
     )
 
-    tmgr = DirTargetManager(str(lib_dir), str(cache_dir))
+    tmgr = DirTargetManager(str(lib_dir))
     installer = MipInstaller(
         tmgr=tmgr,
         target_dir=None,
@@ -109,7 +109,7 @@ def test_local_mip_package_with_dependency(tmp_path):
 
     installer.install([str(root_pkg)], compile=False)
 
-    assert sorted(os.listdir(lib_dir)) == [".minny", ".mip", "dep_mod.py", "root_mod.py"]
+    assert sorted(os.listdir(lib_dir)) == [".mip", "dep_mod.py", "root_mod.py"]
     assert (lib_dir / "root_mod.py").read_text(encoding="utf-8") == "ROOT = True\n"
     assert (lib_dir / "dep_mod.py").read_text(encoding="utf-8") == "DEP = True\n"
 
@@ -145,7 +145,7 @@ def test_editable_local_mip_package_uses_package_json_mapping(tmp_path):
         encoding="utf-8",
     )
 
-    tmgr = DirTargetManager(str(lib_dir), str(cache_dir))
+    tmgr = DirTargetManager(str(lib_dir))
     installer = MipInstaller(
         tmgr=tmgr,
         target_dir=None,
@@ -170,7 +170,7 @@ def test_editable_local_mip_package_does_not_map_source_outside_project(tmp_path
         encoding="utf-8",
     )
     installer = MipInstaller(
-        tmgr=DirTargetManager(str(tmp_path / "lib"), str(tmp_path / "cache")),
+        tmgr=DirTargetManager(str(tmp_path / "lib")),
         target_dir=None,
         minny_cache_dir=str(tmp_path / "cache"),
     )
@@ -201,7 +201,7 @@ def test_editable_local_mip_package_is_recomputed_on_repeated_install(tmp_path):
         encoding="utf-8",
     )
 
-    tmgr = DirTargetManager(str(lib_dir), str(cache_dir))
+    tmgr = DirTargetManager(str(lib_dir))
     installer = MipInstaller(
         tmgr=tmgr,
         target_dir=None,
@@ -236,7 +236,7 @@ def test_direct_mip_file_records_plain_write(tmp_path):
     source_file = tmp_path / "single.py"
     source_file.write_text("VALUE = 42\n", encoding="utf-8")
 
-    tmgr = DirTargetManager(str(lib_dir), str(cache_dir))
+    tmgr = DirTargetManager(str(lib_dir))
     installer = MipInstaller(
         tmgr=tmgr,
         target_dir=None,
@@ -270,7 +270,7 @@ def test_mip_latest_version_uses_index_latest_json(tmp_path, monkeypatch):
 
     monkeypatch.setattr(minny.mip, "download_and_parse_json", mock_download_and_parse_json)
 
-    tmgr = DirTargetManager(str(lib_dir), str(cache_dir))
+    tmgr = DirTargetManager(str(lib_dir))
     installer = MipInstaller(
         tmgr=tmgr,
         target_dir=None,
@@ -302,7 +302,7 @@ def test_mip_install_accepts_resolved_version_spec(tmp_path, monkeypatch):
     monkeypatch.setattr(minny.mip, "download_and_parse_json", mock_download_and_parse_json)
     monkeypatch.setattr(minny.mip, "download_bytes", mock_download_bytes)
 
-    tmgr = DirTargetManager(str(lib_dir), str(cache_dir))
+    tmgr = DirTargetManager(str(lib_dir))
     installer = MipInstaller(
         tmgr=tmgr,
         target_dir=None,
@@ -336,7 +336,7 @@ def test_mip_uses_compatible_installed_package_until_exact_spec_replaces_it(tmp_
     monkeypatch.setattr(minny.mip, "download_bytes", lambda url: b"VALUE = 1\n")
 
     installer = MipInstaller(
-        tmgr=DirTargetManager(str(lib_dir), str(cache_dir)),
+        tmgr=DirTargetManager(str(lib_dir)),
         target_dir=None,
         minny_cache_dir=str(cache_dir),
     )
@@ -379,7 +379,7 @@ def test_mip_reinstall_and_upgrade_resolve_original_requirement(tmp_path, monkey
     monkeypatch.setattr(minny.mip, "download_bytes", lambda url: b"VALUE = 1\n")
 
     installer = MipInstaller(
-        tmgr=DirTargetManager(str(lib_dir), str(cache_dir)),
+        tmgr=DirTargetManager(str(lib_dir)),
         target_dir=None,
         minny_cache_dir=str(cache_dir),
     )
@@ -429,7 +429,7 @@ def test_upgrade_reuses_same_selected_candidate_unless_reinstall_is_also_request
     monkeypatch.setattr(minny.mip, "download_bytes", lambda url: package_content)
 
     installer = MipInstaller(
-        tmgr=DirTargetManager(str(lib_dir), str(cache_dir)),
+        tmgr=DirTargetManager(str(lib_dir)),
         target_dir=None,
         minny_cache_dir=str(cache_dir),
     )
@@ -462,7 +462,7 @@ def test_local_mip_package_spec_is_reinstalled(tmp_path):
         encoding="utf-8",
     )
 
-    tmgr = DirTargetManager(str(lib_dir), str(cache_dir))
+    tmgr = DirTargetManager(str(lib_dir))
     installer = MipInstaller(
         tmgr=tmgr,
         target_dir=None,
@@ -494,7 +494,7 @@ def test_remote_unversioned_mip_package_uses_unversioned_version(tmp_path, monke
     monkeypatch.setattr(minny.mip, "download_bytes", lambda url: b"VALUE = 1\n")
 
     installer = MipInstaller(
-        tmgr=DirTargetManager(str(lib_dir), str(cache_dir)),
+        tmgr=DirTargetManager(str(lib_dir)),
         target_dir=None,
         minny_cache_dir=str(cache_dir),
     )
@@ -510,7 +510,7 @@ def test_mip_does_not_parse_name_at_local_path_as_direct_location(tmp_path):
     for path in [cache_dir, lib_dir]:
         path.mkdir()
 
-    tmgr = DirTargetManager(str(lib_dir), str(cache_dir))
+    tmgr = DirTargetManager(str(lib_dir))
     installer = MipInstaller(
         tmgr=tmgr,
         target_dir=None,
@@ -536,7 +536,7 @@ def test_github_mip_candidate_uses_source_as_name_and_commit_as_version(tmp_path
         lambda repo_url: ({}, {"HEAD": commit, "main": commit}),
     )
     installer = MipInstaller(
-        tmgr=DirTargetManager(str(lib_dir), str(cache_dir)),
+        tmgr=DirTargetManager(str(lib_dir)),
         target_dir=None,
         minny_cache_dir=str(cache_dir),
     )
@@ -557,7 +557,7 @@ def test_remote_mip_candidate_may_have_independent_name(tmp_path):
     cache_dir.mkdir()
     lib_dir.mkdir()
     installer = MipInstaller(
-        tmgr=DirTargetManager(str(lib_dir), str(cache_dir)),
+        tmgr=DirTargetManager(str(lib_dir)),
         target_dir=None,
         minny_cache_dir=str(cache_dir),
     )

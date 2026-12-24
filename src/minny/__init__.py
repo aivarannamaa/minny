@@ -56,7 +56,7 @@ def main(raw_args: list[str] | None = None) -> int:
         if args.main_command in ["cache", "init", "add", "remove", "sync"]:
             from minny.dir_target import DummyTargetManager
 
-            tmgr = DummyTargetManager(cache_dir)
+            tmgr = DummyTargetManager()
         else:
             tmgr = create_target_manager(
                 port=args_dict.get("port"),

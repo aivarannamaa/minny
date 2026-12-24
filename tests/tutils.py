@@ -2,6 +2,20 @@ import os.path
 import shutil
 from pathlib import Path, PurePosixPath
 
+from minny.dir_target import DirTargetManager
+from minny.tracking import Tracker
+
+
+class TrackedDirTargetManager(DirTargetManager):
+    """Lets a local directory stand in for a tracked device."""
+
+    def __init__(self, base_path: str, minny_cache_dir: str) -> None:
+        super().__init__(base_path)
+        self._tracker = Tracker(self, minny_cache_dir)
+
+    def get_tracking_cookie_path(self) -> str:
+        return os.path.join(self.base_path, ".minny", "cookie")
+
 
 def create_dir_snapshot(root: Path | str) -> dict[str, int]:
     root = Path(root)

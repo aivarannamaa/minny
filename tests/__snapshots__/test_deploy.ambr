@@ -6,8 +6,6 @@
     '.circup/adafruit_bus_device.meta': 299,
     '.circup/adafruit_character_lcd.meta': 507,
     '.circup/adafruit_mcp230xx.meta': 588,
-    '.minny': -1,
-    '.minny/cookie': 36,
     '.pip': -1,
     '.pip/adafruit-circuitpython-busdevice.meta': 479,
     '.pip/adafruit-circuitpython-framebuf.meta': 386,

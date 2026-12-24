@@ -3,8 +3,6 @@
   dict({
     '.circup': -1,
     '.circup/adafruit_character_lcd.meta': 502,
-    '.minny': -1,
-    '.minny/cookie': 36,
     'adafruit_character_lcd': -1,
     'adafruit_character_lcd/__init__.py': 0,
     'adafruit_character_lcd/character_lcd.py': 25385,
@@ -20,8 +18,6 @@
     '.circup/adafruit_bus_device.meta': 296,
     '.circup/adafruit_character_lcd.meta': 502,
     '.circup/adafruit_mcp230xx.meta': 578,
-    '.minny': -1,
-    '.minny/cookie': 36,
     'adafruit_74hc595.py': 6642,
     'adafruit_bus_device': -1,
     'adafruit_bus_device/__init__.py': 0,

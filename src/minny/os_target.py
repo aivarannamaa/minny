@@ -40,7 +40,6 @@ class OsTargetManager(ProperTargetManager, ABC):
                 clean=False,
                 interrupt=False,
                 cwd=None,
-                persistent_tracking=False,
             )
         except BaseException:
             try:

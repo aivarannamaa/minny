@@ -322,9 +322,7 @@ class SharedPathInstaller(Installer):
 
 def test_install_traversal_uses_pseudo_root(tmp_path):
     target_dir = tmp_path / "lib"
-    installer = DependencyVersionedInstaller(
-        DummyTargetManager(str(tmp_path / "cache")), str(target_dir)
-    )
+    installer = DependencyVersionedInstaller(DummyTargetManager(), str(target_dir))
 
     traversal = installer.install(["root"], compile=False)
 
@@ -338,9 +336,7 @@ def test_install_traversal_uses_pseudo_root(tmp_path):
 
 def test_recursive_dependency_registers_edge_to_existing_package(tmp_path):
     target_dir = tmp_path / "lib"
-    installer = CyclicDependencyInstaller(
-        DummyTargetManager(str(tmp_path / "cache")), str(target_dir)
-    )
+    installer = CyclicDependencyInstaller(DummyTargetManager(), str(target_dir))
 
     traversal = installer.install(["a"], compile=False)
 
@@ -445,9 +441,7 @@ class BackAndForthDependencyInstaller(ReplacingFooInstaller):
 
 
 def test_repeated_completed_requirement_can_replace_package_again(tmp_path):
-    installer = ReplacingFooInstaller(
-        DummyTargetManager(str(tmp_path / "cache")), str(tmp_path / "lib")
-    )
+    installer = ReplacingFooInstaller(DummyTargetManager(), str(tmp_path / "lib"))
 
     traversal = installer.install(["foo<2.0.0", "foo>=2.0.0", "foo<2.0.0"], compile=False)
 
@@ -460,9 +454,7 @@ def test_repeated_completed_requirement_can_replace_package_again(tmp_path):
 
 
 def test_back_and_forth_dependency_cycle_terminates_after_replacement(tmp_path):
-    installer = BackAndForthDependencyInstaller(
-        DummyTargetManager(str(tmp_path / "cache")), str(tmp_path / "lib")
-    )
+    installer = BackAndForthDependencyInstaller(DummyTargetManager(), str(tmp_path / "lib"))
 
     traversal = installer.install(["foo<2.0.0"], compile=False)
 
@@ -500,7 +492,7 @@ def test_sync_command(snapshot, tmp_path):
     conflicting_file.write_text(CONFLICTING_DUMMY_CONTENT)
 
     cache_dir = tempfile.mkdtemp()
-    tmgr = DummyTargetManager(cache_dir)
+    tmgr = DummyTargetManager()
     project_manager = ProjectManager(str(project_dir), tmgr, cache_dir)
     project_manager.sync()
 
@@ -552,7 +544,7 @@ version = "1.0.0"
 
     monkeypatch.setattr("minny.project.create_installer_by_name", create_fake_installer)
 
-    ProjectManager(str(project_dir), DummyTargetManager(str(cache_dir)), str(cache_dir)).sync()
+    ProjectManager(str(project_dir), DummyTargetManager(), str(cache_dir)).sync()
 
     assert installer_calls == []
     lock = read_sync_lock(str(project_dir / "minny.lock"))
@@ -603,7 +595,7 @@ pip = ["first", "-e .", "last"]
 
     monkeypatch.setattr("minny.project.create_installer_by_name", create_fake_installer)
 
-    ProjectManager(str(project_dir), DummyTargetManager(str(cache_dir)), str(cache_dir)).sync()
+    ProjectManager(str(project_dir), DummyTargetManager(), str(cache_dir)).sync()
 
     assert received_specs == ["first", "-e .", "last"]
     lock = read_sync_lock(str(project_dir / "minny.lock"))
@@ -634,7 +626,7 @@ mip = [
         encoding="utf-8",
     )
 
-    tmgr = DummyTargetManager(str(cache_dir))
+    tmgr = DummyTargetManager()
     ProjectManager(str(project_dir), tmgr, str(cache_dir)).sync()
 
     lib_dir = project_dir / ".minny" / "lib"
@@ -676,7 +668,7 @@ mip = ["{package.as_posix()}"]
 
     ProjectManager(
         str(project_dir),
-        DummyTargetManager(str(cache_dir)),
+        DummyTargetManager(),
         str(cache_dir),
     ).sync()
 
@@ -704,7 +696,7 @@ mip = ["foo", "blah"]
 
     monkeypatch.setattr("minny.project.create_installer_by_name", create_replacing_foo_installer)
 
-    tmgr = DummyTargetManager(str(cache_dir))
+    tmgr = DummyTargetManager()
     ProjectManager(str(project_dir), tmgr, str(cache_dir)).sync()
 
     lib_dir = project_dir / ".minny" / "lib"
@@ -748,7 +740,7 @@ mip = ["../foo", "blah"]
 
     monkeypatch.setattr("minny.project.create_installer_by_name", create_replacing_foo_installer)
 
-    tmgr = DummyTargetManager(str(cache_dir))
+    tmgr = DummyTargetManager()
     ProjectManager(str(project_dir), tmgr, str(cache_dir)).sync()
 
     lib_dir = project_dir / ".minny" / "lib"
@@ -790,7 +782,7 @@ mip = ["foo<2.0.0", "foo>=2.0.0"]
     monkeypatch.setattr("minny.project.create_installer_by_name", create_replacing_foo_installer)
     caplog.set_level(logging.WARNING, logger="minny.project")
 
-    manager = ProjectManager(str(project_dir), DummyTargetManager(str(cache_dir)), str(cache_dir))
+    manager = ProjectManager(str(project_dir), DummyTargetManager(), str(cache_dir))
     manager.sync()
 
     lock = read_sync_lock(str(project_dir / "minny.lock"))
@@ -840,7 +832,7 @@ mip = ["mip-package"]
     monkeypatch.setattr("minny.project.create_installer_by_name", create_colliding_installer)
     caplog.set_level(logging.WARNING, logger="minny.project")
 
-    ProjectManager(str(project_dir), DummyTargetManager(str(cache_dir)), str(cache_dir)).sync()
+    ProjectManager(str(project_dir), DummyTargetManager(), str(cache_dir)).sync()
 
     lock = read_sync_lock(str(project_dir / "minny.lock"))
     assert lock is not None
@@ -852,12 +844,12 @@ mip = ["mip-package"]
     assert lock.path_conflicts[0].final_sha256 == mip_hash
     assert "'shared.py' is provided by pip:pip-package, mip:mip-package" in caplog.text
 
-    ProjectManager(str(project_dir), DummyTargetManager(str(cache_dir)), str(cache_dir)).sync()
+    ProjectManager(str(project_dir), DummyTargetManager(), str(cache_dir)).sync()
     assert calls == ["pip", "mip"]
 
     (project_dir / ".minny" / "lib" / "shared.py").write_text("MODIFIED = True\n", encoding="utf-8")
     invalidate_sync_state(project_dir)
-    ProjectManager(str(project_dir), DummyTargetManager(str(cache_dir)), str(cache_dir)).sync()
+    ProjectManager(str(project_dir), DummyTargetManager(), str(cache_dir)).sync()
     assert calls == ["pip", "mip", "pip", "mip"]
     assert (project_dir / ".minny" / "lib" / "shared.py").read_text(
         encoding="utf-8"
@@ -886,7 +878,7 @@ mip = ["b==1"]
 
     monkeypatch.setattr("minny.project.create_installer_by_name", create_shared_path_installer)
 
-    tmgr = DummyTargetManager(str(cache_dir))
+    tmgr = DummyTargetManager()
     ProjectManager(str(project_dir), tmgr, str(cache_dir)).sync()
 
     lib_dir = project_dir / ".minny" / "lib"
@@ -945,7 +937,7 @@ mip = ["-e {editable_dir.as_posix()}"]
 
     ProjectManager(
         str(project_dir),
-        DummyTargetManager(str(cache_dir)),
+        DummyTargetManager(),
         str(cache_dir),
     ).sync()
 
@@ -972,7 +964,7 @@ mip = ["{spec}"]
         encoding="utf-8",
     )
 
-    tmgr = DummyTargetManager(str(cache_dir))
+    tmgr = DummyTargetManager()
     ProjectManager(str(project_dir), tmgr, str(cache_dir)).sync()
 
     lock = read_sync_lock(str(project_dir / "minny.lock"))
@@ -1044,7 +1036,7 @@ mip = ["foo"]
     )
     manager = ProjectManager(
         str(project_dir),
-        DummyTargetManager(str(cache_dir)),
+        DummyTargetManager(),
         str(cache_dir),
     )
 
@@ -1100,7 +1092,7 @@ mip = ["{spec}"]
         encoding="utf-8",
     )
 
-    tmgr = DummyTargetManager(str(cache_dir))
+    tmgr = DummyTargetManager()
     ProjectManager(str(project_dir), tmgr, str(cache_dir)).sync()
 
     (package_dir / "changing_package.py").write_text("VALUE = 2\n", encoding="utf-8")
@@ -1147,7 +1139,7 @@ mip = ["{package_dir.as_posix()}"]
         encoding="utf-8",
     )
 
-    tmgr = DummyTargetManager(str(cache_dir))
+    tmgr = DummyTargetManager()
     ProjectManager(str(project_dir), tmgr, str(cache_dir)).sync()
     installed_file = project_dir / ".minny" / "lib" / "repairable_package.py"
     expected_content = installed_file.read_bytes()
@@ -1180,7 +1172,7 @@ mip = ["foo"]
         return FakeProjectInstaller(installer_name, project_dir / ".minny" / "lib", [])
 
     monkeypatch.setattr("minny.project.create_installer_by_name", create_test_installer)
-    tmgr = DummyTargetManager(str(cache_dir))
+    tmgr = DummyTargetManager()
     ProjectManager(str(project_dir), tmgr, str(cache_dir)).sync()
     installed_file = project_dir / ".minny" / "lib" / "foo_2_0_0.py"
     expected_content = installed_file.read_bytes()
@@ -1199,10 +1191,8 @@ def test_lock_package_name_is_canonical(tmp_path):
     cache_dir = tmp_path / "cache"
     project_dir.mkdir()
     cache_dir.mkdir()
-    manager = ProjectManager(str(project_dir), DummyTargetManager(str(cache_dir)), str(cache_dir))
-    installer = PipInstaller(
-        DummyTargetManager(str(cache_dir)), target_dir=None, minny_cache_dir=str(cache_dir)
-    )
+    manager = ProjectManager(str(project_dir), DummyTargetManager(), str(cache_dir))
+    installer = PipInstaller(DummyTargetManager(), target_dir=None, minny_cache_dir=str(cache_dir))
     meta = PackageMetadata(name="Friendly_Bard", version="1.0.0", file_hashes={})
 
     package = manager._create_syncer()._build_lock_package(installer, meta)
@@ -1217,7 +1207,7 @@ def test_sync_rejects_bad_project_lock(tmp_path):
     cache_dir.mkdir()
     (project_dir / "minny.lock").write_text("version = 999\n", encoding="utf-8")
 
-    tmgr = DummyTargetManager(str(cache_dir))
+    tmgr = DummyTargetManager()
     with pytest.raises(UserError, match="Could not read sync lock"):
         ProjectManager(str(project_dir), tmgr, str(cache_dir)).sync()
 
@@ -1236,9 +1226,7 @@ def test_library_path_resolution_rejects_symlink_escape(tmp_path):
     except OSError as e:
         pytest.skip(f"Could not create test symlink: {e}")
 
-    syncer = ProjectManager(
-        str(project_dir), DummyTargetManager(str(cache_dir)), str(cache_dir)
-    )._create_syncer()
+    syncer = ProjectManager(str(project_dir), DummyTargetManager(), str(cache_dir))._create_syncer()
 
     with pytest.raises(UserError, match="escapes the library directory"):
         syncer._resolve_lib_path("linked/important.py")
@@ -1262,7 +1250,7 @@ mip = ["{spec}"]
         encoding="utf-8",
     )
 
-    tmgr = DummyTargetManager(str(cache_dir))
+    tmgr = DummyTargetManager()
     ProjectManager(str(project_dir), tmgr, str(cache_dir)).sync()
     first_lock = read_sync_lock(str(project_dir / "minny.lock"))
 
@@ -1295,7 +1283,7 @@ mip = ["mip-package"]
         return FakeProjectInstaller(installer_name, project_dir / ".minny" / "lib", calls)
 
     monkeypatch.setattr("minny.project.create_installer_by_name", create_fake_installer)
-    tmgr = DummyTargetManager(str(cache_dir))
+    tmgr = DummyTargetManager()
     ProjectManager(str(project_dir), tmgr, str(cache_dir)).sync()
     assert calls == ["mip"]
 
@@ -1325,7 +1313,7 @@ mip = ["mip-package"]
         return FakeProjectInstaller(installer_name, project_dir / ".minny" / "lib", calls)
 
     monkeypatch.setattr("minny.project.create_installer_by_name", create_fake_installer)
-    tmgr = DummyTargetManager(str(cache_dir))
+    tmgr = DummyTargetManager()
     ProjectManager(str(project_dir), tmgr, str(cache_dir)).sync()
 
     calls.clear()
@@ -1358,7 +1346,7 @@ mip = ["first-package"]
         return FakeProjectInstaller(installer_name, project_dir / ".minny" / "lib", calls)
 
     monkeypatch.setattr("minny.project.create_installer_by_name", create_fake_installer)
-    tmgr = DummyTargetManager(str(cache_dir))
+    tmgr = DummyTargetManager()
     ProjectManager(str(project_dir), tmgr, str(cache_dir)).sync()
     state_path = project_dir / ".minny" / "sync-state.json"
     lock_path = project_dir / "minny.lock"
@@ -1421,7 +1409,7 @@ mip = ["first-package"]
         return FakeProjectInstaller(installer_name, project_dir / ".minny" / "lib", calls)
 
     monkeypatch.setattr("minny.project.create_installer_by_name", create_fake_installer)
-    tmgr = DummyTargetManager(str(cache_dir))
+    tmgr = DummyTargetManager()
     ProjectManager(str(project_dir), tmgr, str(cache_dir)).sync()
     state_path = project_dir / ".minny" / "sync-state.json"
     lock_path = project_dir / "minny.lock"
@@ -1466,7 +1454,7 @@ mip = ["{first_package.as_posix()}"]
         encoding="utf-8",
     )
 
-    tmgr = DummyTargetManager(str(cache_dir))
+    tmgr = DummyTargetManager()
     ProjectManager(str(project_dir), tmgr, str(cache_dir)).sync()
 
     pyproject_toml.write_text(
@@ -1507,7 +1495,7 @@ mip = ["foo"]
 
     monkeypatch.setattr("minny.project.create_installer_by_name", create_versioned_installer)
 
-    tmgr = DummyTargetManager(str(cache_dir))
+    tmgr = DummyTargetManager()
     VersionedInstaller.latest_version = "2.0.0"
     ProjectManager(str(project_dir), tmgr, str(cache_dir)).sync()
 
@@ -1562,7 +1550,7 @@ mip = ["first", "second"]
 
     monkeypatch.setattr("minny.project.create_installer_by_name", create_recording_installer)
 
-    tmgr = DummyTargetManager(str(cache_dir))
+    tmgr = DummyTargetManager()
     ProjectManager(str(project_dir), tmgr, str(cache_dir)).sync()
     assert invocations == [(["first", "second"], False)]
 
@@ -1604,7 +1592,7 @@ mip = ["root"]
         create_dependency_versioned_installer,
     )
 
-    tmgr = DummyTargetManager(str(cache_dir))
+    tmgr = DummyTargetManager()
     DependencyVersionedInstaller.latest_version = "2.0.0"
     ProjectManager(str(project_dir), tmgr, str(cache_dir)).sync()
 
@@ -1643,7 +1631,7 @@ mip = ["foo"]
 
     monkeypatch.setattr("minny.project.create_installer_by_name", create_versioned_installer)
 
-    tmgr = DummyTargetManager(str(cache_dir))
+    tmgr = DummyTargetManager()
     VersionedInstaller.latest_version = "2.0.0"
     ProjectManager(str(project_dir), tmgr, str(cache_dir)).sync()
 
@@ -1679,7 +1667,7 @@ mip = ["{spec}"]
         encoding="utf-8",
     )
 
-    tmgr = DummyTargetManager(str(cache_dir))
+    tmgr = DummyTargetManager()
     ProjectManager(str(project_dir), tmgr, str(cache_dir)).sync()
 
     lib_dir = project_dir / ".minny" / "lib"
@@ -1713,7 +1701,7 @@ mip = ["mip-package"]
 
     monkeypatch.setattr("minny.project.create_installer_by_name", create_fake_installer)
 
-    tmgr = DummyTargetManager(str(cache_dir))
+    tmgr = DummyTargetManager()
     ProjectManager(str(project_dir), tmgr, str(cache_dir)).sync()
     assert calls == ["pip", "mip"]
 
@@ -1757,7 +1745,7 @@ mip = ["-e {package_dir.as_posix()}"]
         encoding="utf-8",
     )
 
-    tmgr = DummyTargetManager(str(cache_dir))
+    tmgr = DummyTargetManager()
     ProjectManager(str(project_dir), tmgr, str(cache_dir)).sync()
     first_lock = read_sync_lock(str(project_dir / "minny.lock"))
     assert first_lock is not None
@@ -1820,7 +1808,7 @@ mip = ["-e {package_dir.as_posix()}"]
         encoding="utf-8",
     )
 
-    tmgr = DummyTargetManager(str(cache_dir))
+    tmgr = DummyTargetManager()
     ProjectManager(str(project_dir), tmgr, str(cache_dir)).sync()
     first_lock = read_sync_lock(str(project_dir / "minny.lock"))
 
@@ -1848,7 +1836,7 @@ mip = ["{package_dir.as_posix()}"]
         encoding="utf-8",
     )
 
-    tmgr = DummyTargetManager(str(cache_dir))
+    tmgr = DummyTargetManager()
     ProjectManager(str(project_dir), tmgr, str(cache_dir)).sync()
 
     lib_dir = project_dir / ".minny" / "lib"
@@ -1894,7 +1882,7 @@ mip = ["-e {package_dir.as_posix()}"]
         encoding="utf-8",
     )
 
-    tmgr = DummyTargetManager(str(cache_dir))
+    tmgr = DummyTargetManager()
     ProjectManager(str(project_dir), tmgr, str(cache_dir)).sync()
 
     lib_dir = project_dir / ".minny" / "lib"

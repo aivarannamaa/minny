@@ -45,7 +45,7 @@ def test_prepared_package_install_rejects_unsafe_target_before_writing(tmp_path,
     target_dir = tmp_path / "target"
     target_dir.mkdir()
     installer = _PreparedPackageInstaller(
-        DirTargetManager(str(target_dir), str(tmp_path / "cache"), persistent_tracking=False),
+        DirTargetManager(str(target_dir)),
         target_dir=None,
         minny_cache_dir=str(tmp_path / "cache"),
         prepared=PreparedPackage(
@@ -77,7 +77,7 @@ def test_prepared_package_install_rejects_symlink_escape_before_writing(tmp_path
         pytest.skip(f"Could not create test symlink: {e}")
 
     installer = _PreparedPackageInstaller(
-        DirTargetManager(str(target_dir), str(tmp_path / "cache"), persistent_tracking=False),
+        DirTargetManager(str(target_dir)),
         target_dir=None,
         minny_cache_dir=str(tmp_path / "cache"),
         prepared=PreparedPackage(
@@ -102,7 +102,7 @@ def test_prepared_package_install_does_not_compile_data(tmp_path):
     target_dir = tmp_path / "target"
     target_dir.mkdir()
     content = b'{"answer": 42}\n'
-    tmgr = DirTargetManager(str(target_dir), str(tmp_path / "cache"), persistent_tracking=False)
+    tmgr = DirTargetManager(str(target_dir))
     installer = _PreparedPackageInstaller(
         tmgr,
         target_dir=None,
@@ -131,7 +131,7 @@ def test_explicit_mpy_prevents_compiling_matching_py(tmp_path):
     target_dir.mkdir()
     py_content = b"VALUE = 1\n"
     mpy_content = b"existing mpy content"
-    tmgr = DirTargetManager(str(target_dir), str(tmp_path / "cache"), persistent_tracking=False)
+    tmgr = DirTargetManager(str(target_dir))
     installer = _PreparedPackageInstaller(
         tmgr,
         target_dir=None,
@@ -168,7 +168,7 @@ def test_package_deploy_does_not_compile_or_mark_data_as_module(tmp_path):
     source_path = tmp_path / "py.typed"
     content = b"partial\n"
     source_path.write_bytes(content)
-    tmgr = DirTargetManager(str(target_dir), str(tmp_path / "cache"), persistent_tracking=False)
+    tmgr = DirTargetManager(str(target_dir))
     deployer = ProjectManager(str(project_dir), tmgr, str(tmp_path / "cache"))._create_deployer()
 
     deployed_path = deployer._smart_deploy_file(
@@ -193,7 +193,7 @@ def test_package_deploy_uses_tracking_fast_path_before_compiling(tmp_path):
     target_dir.mkdir()
     source_path = tmp_path / "module.py"
     source_path.write_text("VALUE = 1\n", encoding="utf-8")
-    tmgr = DirTargetManager(str(target_dir), str(tmp_path / "cache"))
+    tmgr = DirTargetManager(str(target_dir))
     deployer = ProjectManager(str(project_dir), tmgr, str(tmp_path / "cache"))._create_deployer()
     compiler = _RecordingCompiler()
 
@@ -217,7 +217,7 @@ def test_apply_records_source_information_captured_during_planning(tmp_path):
     target_dir.mkdir()
     source_path = tmp_path / "module.py"
     source_path.write_text("VALUE = 1\n", encoding="utf-8")
-    tmgr = DirTargetManager(str(target_dir), str(tmp_path / "cache"))
+    tmgr = DirTargetManager(str(target_dir))
     deployer = ProjectManager(str(project_dir), tmgr, str(tmp_path / "cache"))._create_deployer()
     target_path = str(target_dir / "module.py")
 

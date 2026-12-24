@@ -11,7 +11,7 @@ from minny.pip import PipInstaller
 
 
 def create_pip_installer(cache_dir, lib_dir):
-    tmgr = DirTargetManager(str(lib_dir), str(cache_dir))
+    tmgr = DirTargetManager(str(lib_dir))
     return PipInstaller(
         tmgr=tmgr,
         target_dir=None,

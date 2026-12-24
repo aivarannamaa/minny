@@ -57,6 +57,10 @@ _CP_AUTO_RELOAD_PHRASES = [
 
 
 class BareMetalTargetManager(ProperTargetManager):
+    def get_tracking_cookie_path(self) -> str:
+        # TODO:
+        return "/.minny/cookie"
+
     def _get_helper_code(self):
         if self._using_simplified_micropython():
             return super()._get_helper_code()

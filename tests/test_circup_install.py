@@ -16,7 +16,7 @@ from minny.installer import PackageMetadata
 
 def test_circup_resolved_installation_specs(tmp_path):
     installer = CircupInstaller(
-        tmgr=DirTargetManager(str(tmp_path / "lib"), str(tmp_path / "cache")),
+        tmgr=DirTargetManager(str(tmp_path / "lib")),
         minny_cache_dir=str(tmp_path / "cache"),
         target_dir=None,
     )
@@ -36,7 +36,7 @@ def test_no_deps_install(snapshot: dict[str, int]):
     lib_dir = os.path.join(cache_dir, "lib")
     os.makedirs(lib_dir, exist_ok=True)
 
-    tmgr = DirTargetManager(lib_dir, cache_dir)
+    tmgr = DirTargetManager(lib_dir)
 
     c = CircupInstaller(tmgr=tmgr, minny_cache_dir=cache_dir, target_dir=None)
     c.install(["adafruit_character_lcd==3.5.3"], no_deps=True, compile=False)
@@ -51,7 +51,7 @@ def test_with_deps_install(snapshot: dict[str, int]):
     os.makedirs(lib_dir)
 
     c = CircupInstaller(
-        tmgr=DirTargetManager(lib_dir, cache_dir),
+        tmgr=DirTargetManager(lib_dir),
         minny_cache_dir=cache_dir,
         target_dir=None,
     )
@@ -81,7 +81,7 @@ py-modules = ["simple_circup"]
         encoding="utf-8",
     )
 
-    tmgr = DirTargetManager(str(lib_dir), str(cache_dir))
+    tmgr = DirTargetManager(str(lib_dir))
     installer = CircupInstaller(
         tmgr=tmgr,
         minny_cache_dir=str(cache_dir),
@@ -118,7 +118,7 @@ py-modules = ["actual_module"]
         encoding="utf-8",
     )
 
-    tmgr = DirTargetManager(str(lib_dir), str(cache_dir))
+    tmgr = DirTargetManager(str(lib_dir))
     installer = CircupInstaller(
         tmgr=tmgr,
         minny_cache_dir=str(cache_dir),
@@ -157,7 +157,7 @@ def test_circup_install_accepts_resolved_version_spec(tmp_path, monkeypatch):
         lambda repo_url: ({"1.0.0": "a", "2.0.0": "b", "3.0.0": "c"}, {}),
     )
 
-    tmgr = DirTargetManager(str(lib_dir), str(cache_dir))
+    tmgr = DirTargetManager(str(lib_dir))
     installer = CircupInstaller(
         tmgr=tmgr,
         minny_cache_dir=str(cache_dir),
@@ -203,7 +203,7 @@ def test_circup_reinstall_refreshes_cached_build(tmp_path, monkeypatch):
         build_bundle_package,
     )
     installer = CircupInstaller(
-        tmgr=DirTargetManager(str(lib_dir), str(cache_dir)),
+        tmgr=DirTargetManager(str(lib_dir)),
         minny_cache_dir=str(cache_dir),
         target_dir=None,
     )
@@ -222,7 +222,7 @@ def test_circup_rejects_names_that_are_not_module_names(tmp_path, name):
     cache_dir.mkdir()
     lib_dir.mkdir()
     installer = CircupInstaller(
-        tmgr=DirTargetManager(str(lib_dir), str(cache_dir)),
+        tmgr=DirTargetManager(str(lib_dir)),
         minny_cache_dir=str(cache_dir),
         target_dir=None,
     )
@@ -242,7 +242,7 @@ def test_circup_bundle_lookup_does_not_normalize_case(tmp_path, monkeypatch):
         lambda self: {"test-bundle": {"foo": {"repo": "https://example.com/foo"}}},
     )
     installer = CircupInstaller(
-        tmgr=DirTargetManager(str(lib_dir), str(cache_dir)),
+        tmgr=DirTargetManager(str(lib_dir)),
         minny_cache_dir=str(cache_dir),
         target_dir=None,
     )

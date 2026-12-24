@@ -27,18 +27,12 @@ class DirTargetManager(TargetManager):
     def _raw_mkdir(self, path: str) -> None:
         os.mkdir(path)
 
-    def __init__(
-        self,
-        base_path: str,
-        minny_cache_dir: str | None = None,
-        *,
-        persistent_tracking: bool = True,
-    ):
+    def __init__(self, base_path: str) -> None:
         if os.path.isfile(base_path):
             raise UserError("base_path should not be a file")
 
         self.base_path = base_path
-        super().__init__(minny_cache_dir, persistent_tracking=persistent_tracking)
+        super().__init__()
 
     def get_dir_sep(self) -> str:
         return os.path.sep
@@ -147,9 +141,6 @@ class DirTargetManager(TargetManager):
     def get_device_id(self) -> str:
         return f"file://{self.base_path}"
 
-    def get_minny_folder_path(self) -> str:
-        return os.path.join(self.base_path, ".minny")
-
     def get_sys_path(self) -> list[str]:
         return [self.base_path]
 
@@ -184,5 +175,5 @@ class DirTargetManager(TargetManager):
 
 
 class DummyTargetManager(DirTargetManager):
-    def __init__(self, minny_cache_dir: str | None = None):
-        super().__init__(tempfile.gettempdir(), minny_cache_dir, persistent_tracking=False)
+    def __init__(self) -> None:
+        super().__init__(tempfile.gettempdir())
