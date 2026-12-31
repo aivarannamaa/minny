@@ -17,7 +17,7 @@ authors = [
 description = "Package and project manager for MicroPython and CircuitPython"
 readme = "README.md"
 license = "MIT"
-license-files = ["LICEN[CS]E.*"]
+license-files = ["LICENSE"]
 keywords = ["MicroPython", "CircuitPython"]
 classifiers = [
   "Development Status :: 4 - Beta",
@@ -41,6 +41,9 @@ malware-check = true
 
 [tool.uv.build-backend]
 source-include = [
+    "tests/*.py",
+    "tests/__snapshots__/*.ambr",
+    "tests/data/**",
     "WindowsAskpassLauncher/*.slnx",
     "WindowsAskpassLauncher/*.vcxproj",
     "WindowsAskpassLauncher/*.vcxproj.filters",
